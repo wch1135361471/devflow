@@ -1,0 +1,8 @@
+{
+  "target": "main",
+  "paths": ["internal/users"],
+  "plan": ["claude", "-p", "--tools", "Read,Grep,Glob", "--output-format", "text"],
+  "develop": ["codex", "exec", "--sandbox", "workspace-write", "-"],
+  "review": ["codex", "exec", "--sandbox", "read-only", "--ephemeral", "-"],
+  "check": ["go", "test", "./..."]
+}
