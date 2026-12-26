@@ -27,10 +27,10 @@ func cli(a []string) error {
 	if len(a) == 3 && a[0] == "plan" {
 		return plan(a[1], a[2])
 	}
-	if len(a) == 3 && a[0] == "approve" {
+	if len(a) == 3 && a[0] == "approve" && filepath.IsAbs(a[1]) && strings.HasPrefix(filepath.Base(a[1]), "task-") {
 		return approve(a[1], a[2])
 	}
-	return errors.New("usage: devflow plan CONFIG REQUEST | devflow approve TASK_DIR DIGEST")
+	return dispatch(a)
 }
 
 func git(dir string, args ...string) (string, error) {
@@ -72,13 +72,12 @@ func plan(path, request string) error {
 	if _, err = git(".", "check-ref-format", "--branch", t.Target); err != nil {
 		return err
 	}
-	if t.Remote, err = remote("."); err != nil {
-		return err
+	if t.Publish {
+		t.Remote, err = remote(".")
+	} else {
+		t.Base, err = git(".", "rev-parse", "HEAD")
 	}
-	if _, err = git(".", "fetch", "origin", "refs/heads/"+t.Target); err != nil {
-		return err
-	}
-	if t.Base, err = git(".", "rev-parse", "FETCH_HEAD"); err != nil {
+	if err != nil {
 		return err
 	}
 	home, err := os.UserConfigDir()
@@ -94,30 +93,59 @@ func plan(path, request string) error {
 		return err
 	}
 	fmt.Println("Task:", dir)
+	return prepare(dir, &t)
+}
+
+func prepare(dir string, t *Task) error {
+	var err error
+	if t.Base == "" {
+		if _, err = git(".", "check-ref-format", "--branch", t.Target); err != nil {
+			return err
+		}
+		refspec := "refs/heads/" + t.Target + ":refs/devflow/" + filepath.Base(dir)
+		if _, err = git(".", "fetch", "origin", "--no-write-fetch-head", refspec); err != nil {
+			return err
+		}
+		if t.Base, err = git(".", "rev-parse", "refs/devflow/"+filepath.Base(dir)); err != nil {
+			return err
+		}
+
+	}
 	t.Branch = "devflow/" + filepath.Base(dir)
 	tree := filepath.Join(dir, "tree")
-	if _, err = git(".", "worktree", "add", "-b", t.Branch, tree, t.Base); err != nil {
+	if _, statErr := os.Stat(tree); os.IsNotExist(statErr) {
+		if _, err = git(".", "worktree", "add", "-b", t.Branch, tree, t.Base); err != nil {
+			return err
+		}
+	}
+	if err = t.verifyOrigin(tree); err != nil {
 		return err
 	}
-	prompt := "Read the repository and AGENTS.md. Do not modify files. Return a Markdown design with " +
-		"scope, source references, risks and numbered testable acceptance criteria. Request:\n" + request
+	if err = clean(tree, t.Base); err != nil {
+		return err
+	}
+	prompt := "Reply in the request language. Allowed paths: " + strings.Join(t.Paths, ", ") + ". Read " +
+		"the repository and AGENTS.md. Do not modify files. Return a Markdown design with " +
+		"scope, source references, risks and numbered testable acceptance criteria. Request:\n" + t.Request
 	if t.Design, err = ask(tree, t.Plan, prompt); err != nil {
 		return err
 	}
 	if err = clean(tree, t.Base); err != nil {
 		return err
 	}
-	raw, err = json.MarshalIndent(t, "", "  ")
+	raw, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(filepath.Join(dir, "task.json"), raw, 0600); err != nil {
+	if err = atomicWrite(filepath.Join(dir, "task.json"), raw); err != nil {
 		return err
 	}
 	fmt.Printf("%s\n%s -> %s (%s)\nCommands: %q %q %q %q\n", t.Design, t.Branch, t.Target, t.Remote,
 		t.Plan, t.Develop, t.Review, t.Check)
 	fmt.Printf("Allowed paths: %q\n", t.Paths)
-	fmt.Printf("Review task.json before publishing.\ndevflow approve %q %x\n", dir, sha256.Sum256(raw))
+	if strings.HasPrefix(filepath.Base(dir), "task-") {
+		fmt.Printf("devflow approve %q %x\n", dir, sha256.Sum256(raw))
+	}
 	return nil
 }
 
@@ -169,6 +197,10 @@ func approve(dir, digest string) error {
 	sha, err := t.build(tree)
 	if err != nil {
 		return err
+	}
+	if t.Remote == "" {
+		fmt.Println("Local commit:", sha, t.Branch)
+		return clean(tree, sha)
 	}
 	return t.publish(tree, sha)
 }

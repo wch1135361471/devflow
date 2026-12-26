@@ -1,0 +1,114 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBackgroundLifecycle(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(root, "devflow")
+	if b, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatal(err, string(b))
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "test")
+	t.Setenv("GIT_COMMITTER_NAME", "test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.invalid")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.invalid")
+	call := func(ok bool, cmd string, args ...string) string {
+		t.Helper()
+		p := exec.Command(cmd, args...)
+		p.Dir = root
+		b, err := p.CombinedOutput()
+		if ok != (err == nil) {
+			t.Fatal(args, err, string(b))
+		}
+		return string(b)
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(true, "git", "init", "-b", "main")
+	write("app.py", "pass")
+	write("pytest.ini", "[pytest]")
+	call(true, "git", "add", "app.py", "pytest.ini")
+	call(true, "git", "commit", "-m", "initial")
+	remote := filepath.Join(root, "remote.git")
+	call(true, "git", "clone", "--bare", ".", remote)
+	call(true, "git", "remote", "add", "origin", remote)
+	call(true, binary, "init")
+	write("config", `{"publish":true,"target":"main","paths":["app.py"],"plan":["cat"],
+ "develop":["sh","-c","echo changed >> app.py; echo ok"],"check":["test","-s","app.py"],
+ "review":["printf","PASS\\nevidence"]}`)
+	write("gh", `#!/bin/sh
+case "$2" in
+create) echo create >> "$HOME/count"; exit 1 ;;
+list) printf '[{"state":"OPEN","headRefOid":"%s","url":"https://example.invalid/1"}]' "$(git rev-parse HEAD)" ;;
+esac`)
+	raw, err := os.ReadFile(filepath.Join(root, "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("local", strings.Replace(string(raw), "true", "false", 1))
+	call(true, binary, "init", "local")
+	call(true, "git", "remote", "remove", "origin")
+	result := strings.Fields(call(true, binary, "start", "add feature"))
+	id := result[len(result)-4]
+	wait := func(phase string) {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			out := call(true, binary, "status", id)
+			if strings.Contains(out, " "+phase+" ") {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal(phase, call(true, binary, "logs", id))
+	}
+	version := func() string {
+		words := strings.Fields(call(true, binary, "review", id))
+		return words[len(words)-1]
+	}
+	wait("awaiting_approval")
+	call(true, binary, "approve", id, version())
+	wait("completed")
+	if !strings.Contains(call(true, binary, "status", id), "Local commit:") || exists(filepath.Join(home, "count")) {
+		t.Fatal("expected local only")
+	}
+	call(true, "git", "remote", "add", "origin", remote)
+	call(true, binary, "init", "config")
+	result = strings.Fields(call(true, binary, "start", "remote feature"))
+	id = result[len(result)-4]
+	wait("awaiting_approval")
+	old := version()
+	call(true, binary, "reject", id, "also check edge cases")
+	wait("awaiting_approval")
+	call(false, binary, "approve", id, old)
+	v := version()
+	call(true, binary, "approve", id, v)
+	call(false, binary, "approve", id, v)
+	wait("interrupted")
+	call(true, binary, "resume", id)
+	wait("completed")
+	count, err := os.ReadFile(filepath.Join(home, "count"))
+	if err != nil || string(count) != "create\n" {
+		t.Fatal(err, string(count))
+	}
+	if !strings.Contains(call(true, binary, "list"), "https://example.invalid/1") {
+		t.Fatal("missing PR")
+	}
+}

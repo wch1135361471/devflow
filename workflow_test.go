@@ -40,11 +40,13 @@ func TestWorkflow(t *testing.T) {
 	g("clone", "--bare", ".", origin)
 	g("remote", "add", "origin", origin)
 	write("config.json", `{
- "paths":["feature"],"target":"main","plan":["printf","design"],"check":["test","-f","feature"],
+ "publish":true,"paths":["feature"],"target":"main","plan":["printf","design"],"check":["test","-f","feature"],
  "develop":["sh","-c","cat >/dev/null; echo done >> feature; echo ok"],
  "review":["sh","-c","if [ $(wc -l < feature) -eq 1 ]; then echo REWORK; else echo PASS; fi; echo evidence"]
  }`)
-	write("gh", "#!/bin/sh\nif [ \"$1\" = pr ]; then echo fake > \"$HOME/published\"; fi\n")
+	write("gh", `#!/bin/sh
+if [ "$1" = pr ]; then echo fake > "$HOME/published"; echo https://example.invalid/pr/1; fi
+`)
 	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
 	cwd, err := os.Getwd()
 	must(err)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "DevFlow"
+  short_description: "后台开发、审阅设计、按版本审批并创建 GitHub PR"
+  default_prompt: "使用 $devflow 为当前仓库规划需求，展示设计并等我批准。"

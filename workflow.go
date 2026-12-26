@@ -1,15 +1,21 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
 func (t Task) verifyOrigin(tree string) error {
-	url, err := remote(tree)
-	if err != nil {
-		return err
+	url := ""
+	if t.Remote != "" {
+		var err error
+		url, err = remote(tree)
+		if err != nil {
+			return err
+		}
 	}
 	branch, err := git(tree, "branch", "--show-current")
 	if err != nil {
@@ -64,6 +70,7 @@ func (t Task) build(tree string) (string, error) {
 			feedback = err.Error()
 			continue
 		}
+		fmt.Println("Running project checks")
 		evidence, err := run(tree, t.Check, "")
 		if err != nil {
 			feedback = err.Error()
@@ -71,6 +78,7 @@ func (t Task) build(tree string) (string, error) {
 		}
 		review := "Read only. Inspect git diff --cached against " + t.Base + " and verify every acceptance criterion. " +
 			"First line exactly PASS or REWORK, then evidence or required fixes.\n" + spec + "\nCheck output:\n" + evidence
+		fmt.Println("Reviewing candidate")
 		out, err := ask(tree, t.Review, review)
 		if err != nil {
 			return "", err
@@ -150,7 +158,40 @@ func (t Task) publish(tree, sha string) error {
 		return err
 	}
 	dest := "refs/heads/" + t.Branch
-	if _, err = git(tree, "push", "--force-with-lease="+dest+":", "origin", sha+":"+dest); err != nil {
+	branch, err := git(tree, "ls-remote", "origin", dest)
+	if err != nil {
+		return err
+	}
+	if branch != "" {
+		if branch != sha+"\t"+dest {
+			return errors.New("another commit owns remote branch")
+		}
+	} else {
+		if _, err = git(tree, "push", "--force-with-lease="+dest+":", "origin", sha+":"+dest); err != nil {
+			return err
+		}
+	}
+	dir := filepath.Dir(tree)
+	marker := filepath.Join(dir, "creating-pr")
+	if exists(marker) {
+		out, err := run(tree, Command{"gh", "pr", "list", "--repo", t.Remote, "--head", t.Branch, "--base", t.Target,
+			"--state", "all", "--json", "url,headRefOid,state,isCrossRepository"}, "")
+		if err != nil {
+			return err
+		}
+		var prs []struct {
+			URL, HeadRefOid, State string
+			IsCrossRepository      bool
+		}
+		if err = json.Unmarshal([]byte(out), &prs); err != nil {
+			return err
+		}
+		if len(prs) != 1 || prs[0].HeadRefOid != sha || prs[0].IsCrossRepository || prs[0].State != "OPEN" {
+			return errors.New("PR creation uncertain; inspect remote before retrying")
+		}
+		return recordPR(dir, prs[0].URL)
+	}
+	if err = atomicWrite(marker, []byte(sha)); err != nil {
 		return err
 	}
 	title := strings.Split(strings.TrimSpace(t.Request), "\n")[0]
@@ -159,8 +200,15 @@ func (t Task) publish(tree, sha string) error {
 	if err != nil {
 		return fmt.Errorf("branch pushed, verify PR before retry: %w", err)
 	}
+	return recordPR(dir, url)
+}
+
+func recordPR(dir, url string) error {
+	if !strings.HasPrefix(url, "https://") {
+		return errors.New("missing PR URL")
+	}
 	fmt.Println(url)
-	return nil
+	return atomicWrite(filepath.Join(dir, "pr-url"), []byte(url))
 }
 
 func (t Task) checkPaths(tree string) error {

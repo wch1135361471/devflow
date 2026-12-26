@@ -13,6 +13,7 @@ import (
 type Command []string
 
 type Config struct {
+	Publish bool
 	Paths   []string
 	Plan    Command
 	Develop Command
