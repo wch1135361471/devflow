@@ -55,23 +55,15 @@ func remote(dir string) (string, error) {
 
 func plan(path, request string) error {
 	var t Task
-	raw, err := os.ReadFile(path)
+	c, err := loadConfig(path)
 	if err != nil {
 		return err
 	}
-	if err = json.Unmarshal(raw, &t.Config); err != nil {
-		return err
-	}
-	if err = t.validate(); err != nil {
-		return err
-	}
+	t.Config = c
 	if strings.TrimSpace(request) == "" {
 		return errors.New("empty request")
 	}
 	t.Request = request
-	if _, err = git(".", "check-ref-format", "--branch", t.Target); err != nil {
-		return err
-	}
 	if t.Publish {
 		t.Remote, err = remote(".")
 	} else {
@@ -127,7 +119,7 @@ func prepare(dir string, t *Task) error {
 	prompt := "Reply in the request language. Allowed paths: " + strings.Join(t.Paths, ", ") + ". Read " +
 		"the repository and AGENTS.md. Do not modify files. Return a Markdown design with " +
 		"scope, source references, risks and numbered testable acceptance criteria. Request:\n" + t.Request
-	if t.Design, err = ask(tree, t.Plan, prompt); err != nil {
+	if t.Design, err = t.design(tree, prompt); err != nil {
 		return err
 	}
 	if err = clean(tree, t.Base); err != nil {
@@ -140,9 +132,7 @@ func prepare(dir string, t *Task) error {
 	if err = atomicWrite(filepath.Join(dir, "task.json"), raw); err != nil {
 		return err
 	}
-	fmt.Printf("%s\n%s -> %s (%s)\nCommands: %q %q %q %q\n", t.Design, t.Branch, t.Target, t.Remote,
-		t.Plan, t.Develop, t.Review, t.Check)
-	fmt.Printf("Allowed paths: %q\n", t.Paths)
+	fmt.Println(string(raw))
 	if strings.HasPrefix(filepath.Base(dir), "task-") {
 		fmt.Printf("devflow approve %q %x\n", dir, sha256.Sum256(raw))
 	}

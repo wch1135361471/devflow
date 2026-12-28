@@ -15,7 +15,8 @@ import (
 	"syscall"
 )
 
-const usage = "devflow init [CONFIG] | start REQUEST | list | status/review/logs/resume ID | " +
+const usage = "devflow validate FILE | init [CONFIG] | start [--workflow FILE] REQUEST | list | " +
+	"status/review/logs/resume ID | " +
 	"reject ID FEEDBACK | approve ID VERSION"
 
 type job struct {
@@ -64,6 +65,32 @@ func dispatch(a []string) error {
 		fmt.Println(usage)
 		return nil
 	}
+	if len(a) == 2 && a[0] == "validate" {
+		c, err := loadConfig(a[1])
+		if err != nil {
+			return err
+		}
+		for _, s := range c.pipeline() {
+			fmt.Println(s.ID, s.Role, s.Harness, s.Skills, "checks:", len(s.Accept))
+		}
+		return nil
+	}
+	var file string
+	if len(a) == 4 && a[0] == "start" && a[1] == "--workflow" {
+		path, err := filepath.Abs(a[2])
+		if err != nil {
+			return err
+		}
+		file = path
+		a = []string{"start", a[3]}
+	}
+	if a[0] == "init" && len(a) == 2 {
+		path, err := filepath.Abs(a[1])
+		if err != nil {
+			return err
+		}
+		a[1] = path
+	}
 	root, err := project()
 	if err != nil {
 		return err
@@ -79,7 +106,7 @@ func dispatch(a []string) error {
 		if len(a) != 2 || strings.TrimSpace(a[1]) == "" {
 			return errors.New(usage)
 		}
-		return start(root, a[1])
+		return start(root, a[1], file)
 	case "list":
 		entries, err := os.ReadDir(root)
 		if err != nil {
@@ -109,8 +136,14 @@ func dispatch(a []string) error {
 	return update(dir, a)
 }
 
-func start(root, request string) error {
-	c, err := config(root, "")
+func start(root, request, file string) error {
+	var c Config
+	var err error
+	if file != "" {
+		c, err = loadConfig(file)
+	} else {
+		c, err = config(root, "")
+	}
 	if err != nil {
 		return err
 	}
@@ -198,6 +231,11 @@ func show(dir, action string) error {
 }
 
 func (j job) check(dir string) error {
+	for _, ref := range j.Task.Bindings {
+		if _, err := ref.read(); err != nil {
+			return err
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "task.json"))
 	if err != nil {
 		return err

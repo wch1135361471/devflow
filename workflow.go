@@ -27,91 +27,154 @@ func (t Task) verifyOrigin(tree string) error {
 	return nil
 }
 
+func (t Task) stageChanges(tree string) (string, error) {
+	if err := t.verifyOrigin(tree); err != nil {
+		return "", err
+	}
+	head, err := git(tree, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if head != t.Base {
+		return "", errors.New("developer changed HEAD")
+	}
+	args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, t.Paths...)
+	if _, err = git(tree, args...); err != nil {
+		return "", err
+	}
+	if err = t.checkPaths(tree); err != nil {
+		return "", err
+	}
+	snapshot, err := git(tree, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return snapshot, nil
+}
+
+func (t Task) commit(tree, snapshot string) (string, error) {
+	if err := t.verifyOrigin(tree); err != nil {
+		return "", err
+	}
+	if err := unchanged(tree, snapshot, t.Base); err != nil {
+		return "", err
+	}
+	if _, err := git(tree, "commit", "-m", "Implement "+t.Branch); err != nil {
+		return "", err
+	}
+	sha, err := git(tree, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	actual, err := git(tree, "show", "-s", "--format=%T %P", sha)
+	if err != nil {
+		return "", err
+	}
+	if actual != snapshot+" "+t.Base {
+		return "", errors.New("commit differs from reviewed change")
+	}
+
+	return sha, nil
+}
+
 func (t Task) build(tree string) (string, error) {
-	spec := fmt.Sprintf("Allowed paths: %q\n", t.Paths) + t.Request + "\nApproved design:\n" + t.Design
 	feedback := ""
 	for round := 1; round <= 3; round++ {
 		fmt.Println("Implementation round", round)
-		prompt := "Follow AGENTS.md. Implement and test only the approved scope. Do not commit, push or " +
-			"change branches. Summarize changes.\n" + spec + "\nFeedback:\n" + feedback
-		if _, err := ask(tree, t.Develop, prompt); err != nil {
-			return "", err
-		}
-		if err := t.verifyOrigin(tree); err != nil {
-			return "", err
-		}
-		head, err := git(tree, "rev-parse", "HEAD")
+		snapshot, reason, err := t.attempt(tree, feedback)
 		if err != nil {
 			return "", err
 		}
-		if head != t.Base {
-			return "", errors.New("developer changed HEAD")
+		if reason == "" {
+			return t.commit(tree, snapshot)
 		}
-		args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, t.Paths...)
-		if _, err = git(tree, args...); err != nil {
-			return "", err
-		}
-		if err = t.checkPaths(tree); err != nil {
-			return "", err
-		}
-		snapshot, err := git(tree, "write-tree")
-		if err != nil {
-			return "", err
-		}
-		summary, err := git(tree, "diff", "--cached", "--stat", t.Base)
-		if err != nil {
-			return "", err
-		}
-		if summary == "" {
-			return "", errors.New("empty change")
-		}
-		fmt.Println(summary)
-		if _, err = git(tree, "diff", "--cached", "--check", t.Base); err != nil {
-			feedback = err.Error()
-			continue
-		}
-		fmt.Println("Running project checks")
-		evidence, err := run(tree, t.Check, "")
-		if err != nil {
-			feedback = err.Error()
-			continue
-		}
-		review := "Read only. Inspect git diff --cached against " + t.Base + " and verify every acceptance criterion. " +
-			"First line exactly PASS or REWORK, then evidence or required fixes.\n" + spec + "\nCheck output:\n" + evidence
-		fmt.Println("Reviewing candidate")
-		out, err := ask(tree, t.Review, review)
-		if err != nil {
-			return "", err
-		}
-		pass, err := verdict(out)
-		if err != nil {
-			return "", err
-		}
-		if !pass {
-			feedback = out
-			continue
-		}
-		if err = unchanged(tree, snapshot, t.Base); err != nil {
-			return "", err
-		}
-		if _, err = git(tree, "commit", "-m", "Implement "+t.Branch); err != nil {
-			return "", err
-		}
-		sha, err := git(tree, "rev-parse", "HEAD")
-		if err != nil {
-			return "", err
-		}
-		actual, err := git(tree, "show", "-s", "--format=%T %P", sha)
-		if err != nil {
-			return "", err
-		}
-		if actual != snapshot+" "+t.Base {
-			return "", errors.New("commit differs from reviewed change")
-		}
-		fmt.Println(out)
-		return sha, nil
+		fmt.Println("Rework:", reason)
+		feedback = reason
 	}
 	return "", fmt.Errorf("repair budget exhausted: %s", feedback)
+}
+
+func (t Task) attempt(tree, feedback string) (string, string, error) {
+	spec := fmt.Sprintf("Allowed paths: %q\n%s\nApproved design:\n%s", t.Paths, t.Request, t.Design)
+	context := spec + "\nFeedback:\n" + feedback
+	snapshot := ""
+	for _, s := range t.pipeline() {
+		if s.Role == "plan" {
+			continue
+		}
+		if s.Role != "develop" && snapshot == "" {
+			var err error
+			snapshot, err = t.stageChanges(tree)
+			if err != nil {
+				return "", "", err
+			}
+			summary, err := git(tree, "diff", "--cached", "--stat", t.Base)
+			if err != nil {
+				return "", "", err
+			}
+			if summary == "" {
+				return "", "", errors.New("empty change")
+			}
+			fmt.Println(summary)
+			if _, err = git(tree, "diff", "--cached", "--check", t.Base); err != nil {
+				return "", err.Error(), nil
+			}
+		}
+		out, err := t.invoke(tree, s, t.instructions(s.Role)+context)
+		if err != nil {
+			if s.Role == "" {
+				return "", s.ID + ": " + err.Error(), nil
+			}
+			return "", "", fmt.Errorf("%s: %w", s.ID, err)
+		}
+		if s.Role == "review" {
+			pass, err := verdict(out)
+			if err != nil {
+				return "", "", err
+			}
+			fmt.Println(out)
+			if !pass {
+				return "", out, nil
+			}
+		}
+		if s.Role == "develop" && len(s.Accept) > 0 {
+			before, err := t.stageChanges(tree)
+			if err != nil {
+				return "", "", err
+			}
+			snapshot = before
+		}
+		evidence, err := s.accept(tree, out)
+		if err != nil {
+			return "", err.Error(), nil
+		}
+		if snapshot != "" {
+			if err = unchanged(tree, snapshot, t.Base); err != nil {
+				return "", "", err
+			}
+		} else {
+			if err = t.checkPaths(tree); err != nil {
+				return "", "", err
+			}
+		}
+		if s.Role == "develop" {
+			snapshot = ""
+		}
+		context += "\n" + s.ID + ": " + out + evidence
+	}
+	return snapshot, "", nil
+}
+
+func (t Task) instructions(role string) string {
+	if role == "" {
+		return ""
+	}
+	if role == "develop" {
+		return "Follow AGENTS.md. Implement and test only the approved scope. Do not commit, push or " +
+			"change branches. Summarize changes.\n"
+	}
+	return "Read only. Inspect git diff --cached against " + t.Base + " and verify every acceptance criterion. " +
+		"First line exactly PASS or REWORK, then evidence or required fixes.\n"
 }
 
 func unchanged(tree, snapshot, base string) error {

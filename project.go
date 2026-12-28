@@ -90,6 +90,32 @@ func defaults() (Config, error) {
 	return c, nil
 }
 
+func loadConfig(path string) (Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	c, err := parseConfig(path, raw)
+	if err != nil {
+		return c, err
+	}
+	if err = c.validate(); err != nil {
+		return c, err
+	}
+	err = c.bind()
+	return c, err
+}
+
+func parseConfig(path string, raw []byte) (Config, error) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yaml", ".yml":
+		return decodeWorkflow(raw)
+	}
+	var c Config
+	err := json.Unmarshal(raw, &c)
+	return c, err
+}
+
 func config(root, path string) (Config, error) {
 	var c Config
 	name := filepath.Join(root, "project.json")
@@ -100,9 +126,12 @@ func config(root, path string) (Config, error) {
 	if errors.Is(err, os.ErrNotExist) && path == name {
 		c, err = defaults()
 	} else if err == nil {
-		err = json.Unmarshal(raw, &c)
+		c, err = parseConfig(path, raw)
 	}
 	if err != nil {
+		return c, err
+	}
+	if err = c.bind(); err != nil {
 		return c, err
 	}
 	raw, err = json.MarshalIndent(c, "", "  ")

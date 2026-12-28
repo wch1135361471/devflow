@@ -1,0 +1,31 @@
+name: go-feature
+publish: false
+paths: [main.go, jobs.go, project.go, workflow.go, stages.go, skill.go, harness.go,
+        workflow_test.go, background_test.go, stages_test.go]
+harnesses:
+  reader: [codex, exec, --sandbox, read-only, --ephemeral, "-"]
+  writer: [codex, exec, --sandbox, workspace-write, "-"]
+stages:
+  - id: design
+    role: plan
+    harness: reader
+    skills: ["mattpocock-skills:codebase-design"]
+    prompt: "分析现有调用方、可复用实现与风险。用 AC-1、AC-2 等编号列出可验证的验收条件。"
+    accept:
+      - [grep, -E, "AC-[0-9]+"]
+  - id: implement
+    role: develop
+    harness: writer
+    skills: ["mattpocock-skills:tdd"]
+    prompt: "遵循已有设计，先为每个行为补充失败测试，再做最小实现。"
+    accept:
+      - [go, test, ./...]
+  - id: vet
+    command: [go, vet, ./...]
+  - id: audit
+    role: review
+    harness: reader
+    skills: ["mattpocock-skills:code-review"]
+    prompt: "逐项对照批准的 AC 和仓库规范，给出证据，不再委派子任务。"
+    accept:
+      - [grep, -E, "AC-[0-9]+"]

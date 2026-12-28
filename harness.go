@@ -13,23 +13,20 @@ import (
 type Command []string
 
 type Config struct {
-	Publish bool
-	Paths   []string
-	Plan    Command
-	Develop Command
-	Review  Command
-	Check   Command
-	Target  string
+	Publish   bool
+	Paths     []string
+	Plan      Command
+	Develop   Command
+	Review    Command
+	Check     Command
+	Target    string
+	Name      string              `json:",omitempty"`
+	Harnesses map[string]Command  `json:",omitempty"`
+	Stages    []Stage             `json:",omitempty"`
+	Bindings  map[string]SkillRef `json:",omitempty"`
 }
 
 func (c Config) validate() error {
-	for name, cmd := range map[string]Command{
-		"plan": c.Plan, "develop": c.Develop, "review": c.Review, "check": c.Check,
-	} {
-		if len(cmd) == 0 || strings.TrimSpace(cmd[0]) == "" {
-			return fmt.Errorf("missing %s command", name)
-		}
-	}
 	if len(c.Paths) == 0 {
 		return fmt.Errorf("missing allowed paths")
 	}
@@ -40,6 +37,16 @@ func (c Config) validate() error {
 	}
 	if c.Target == "" || strings.HasPrefix(c.Target, "-") {
 		return fmt.Errorf("invalid target")
+	}
+	if len(c.Stages) > 0 {
+		return c.validateStages()
+	}
+	for name, cmd := range map[string]Command{
+		"plan": c.Plan, "develop": c.Develop, "review": c.Review, "check": c.Check,
+	} {
+		if len(cmd) == 0 || strings.TrimSpace(cmd[0]) == "" {
+			return fmt.Errorf("missing %s command", name)
+		}
 	}
 	return nil
 }

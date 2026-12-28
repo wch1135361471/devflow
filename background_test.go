@@ -89,6 +89,26 @@ esac`)
 	if !strings.Contains(call(true, binary, "status", id), "Local commit:") || exists(filepath.Join(home, "count")) {
 		t.Fatal("expected local only")
 	}
+	if err = os.MkdirAll(filepath.Join(home, ".agents/skills/red"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("home/.agents/skills/red/SKILL.md", "TEST_FIRST")
+	write("flow.yml", fixture)
+	call(true, binary, "validate", "flow.yml")
+	result = strings.Fields(call(true, binary, "start", "--workflow", "flow.yml", "yaml task"))
+	id = result[len(result)-4]
+	wait("awaiting_approval")
+	token := version()
+	write("home/.agents/skills/red/SKILL.md", "new skill")
+	call(false, binary, "approve", id, token)
+	write("home/.agents/skills/red/SKILL.md", "TEST_FIRST")
+	write("flow.yml", "not the approved flow")
+	call(true, binary, "approve", id, token)
+	wait("completed")
+	log := call(true, binary, "logs", id)
+	if !strings.Contains(log, "Implementation round 2") || !strings.Contains(log, "AC-1 verified") {
+		t.Fatal(log)
+	}
 	call(true, "git", "remote", "add", "origin", remote)
 	call(true, binary, "init", "config")
 	result = strings.Fields(call(true, binary, "start", "remote feature"))

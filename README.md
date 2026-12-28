@@ -3,7 +3,7 @@
 一个轻量的本地研发工作流 CLI。你提出需求、审阅设计并批准，DevFlow 在独立 Git worktree
 中执行开发、检查、评审和有限返工，默认只创建本地提交，按需启用 GitHub PR。
 
-**当前状态**　Go 标准库实现，按需启动后台进程，无 Web 页面、数据库或常驻服务。
+**当前状态**　Go 核心只增加一个 YAML 解析依赖，按需启动后台进程，无 Web 页面、数据库或常驻服务。
 选择哪个 coding harness 由任务配置决定。核心流程不依赖某个模型、SDK 或会话 ID。
 
 ## 架构
@@ -11,7 +11,8 @@
 ```mermaid
 flowchart TD
     S["Codex / Claude Code / Antigravity"] --> CLI["通用 Skill → devflow CLI"]
-    CLI --> J["jobs.go · 按任务加锁、后台执行、保存状态"]
+    CLI --> F["YAML / JSON → 校验节点和 Skill"]
+    F --> J["jobs.go · 按任务加锁、后台执行、保存状态"]
     J --> T["task.json · 需求、设计、配置、基线"]
     J --> P["规划命令"]
     P --> T
@@ -33,6 +34,8 @@ flowchart TD
 | --- | --- | --- |
 | skills/devflow | 对话入口，展示设计和审批结果 | 不执行模型输出里的命令 |
 | project.go | 识别项目、保存用户配置 | 不加载仓库中的任意配置 |
+| stages.go | 解析 YAML、验证顺序、传递节点输出和运行验收命令 | 保留人工审批和提交门禁 |
+| skill.go | 解析已有 Skill、记录并校验内容摘要 | 不下载、不复制插件 |
 | jobs.go | 任务状态、文件锁、独立进程、版本审批 | 无常驻服务 |
 | main.go | 解析命令、获取基线、建立 worktree、保存任务和校验审批 | 不解析模型私有协议 |
 | harness.go | 校验命令配置、管理子进程、读取结果、解析评审结论 | 不决定是否发布 |
@@ -63,6 +66,69 @@ macOS 或 Linux 上从源码安装需要 Go 1.22+、Git。运行需要已登录�
 对话入口与执行器独立。默认优先使用 PATH 中的 Codex，否则尝试 Claude Code。
 Antigravity 可作为入口，执行仍需本机可用的 CLI。宿主可能要求许可才能写入用户配置目录、
 创建 worktree 或启动后台进程。若宿主回收子进程，可在普通终端恢复。没有自动消息推送。
+
+## YAML 工作流
+
+完整示例见 [workflow.yaml](workflow.yaml)。示例针对本仓库的 Go 文件，其他项目请调整 paths、
+测试命令与已安装的 Skill。直接在对话里说「用 devflow 按 workflow.yaml 开发这个需求，先给我设计」。
+只有显式指定的可信文件才会加载。规划命令和规划阶段的 accept 在人工审批前执行，先核对来源。
+
+```sh
+devflow validate workflow.yaml
+devflow start --workflow workflow.yaml "为任务列表增加状态过滤"
+# 如需保存为该仓库的默认配置，再执行以下命令
+devflow init workflow.yaml
+```
+
+validate 检查结构、顺序和 Skill 可读性，不启动模型或测试。start --workflow 只影响本次。
+init 导入配置快照，更新 YAML 后需重新导入。未指定 YAML 的仓库继续使用原有 JSON 或自动检测。
+
+以下示例展示两个不同的执行工具。harnesses 的值均为命令参数数组，可替换为自研命令。
+
+```yaml
+name: feature
+paths: [src, tests]
+publish: false
+harnesses:
+  reader: [claude, "-p", "--tools", "Read,Grep,Glob", "--output-format", text]
+  writer: [codex, exec, --sandbox, workspace-write, "-"]
+  auditor: [codex, exec, --sandbox, read-only, --ephemeral, "-"]
+stages:
+  - id: design
+    role: plan
+    harness: reader
+    prompt: "给出带 AC-1 等编号的验收条件"
+    accept: [[grep, AC-1]]
+  - id: implement
+    role: develop
+    harness: writer
+    skills: ["mattpocock-skills:tdd"]
+    accept: [[python3, -m, pytest]]
+  - id: review
+    role: review
+    harness: auditor
+    skills: ["mattpocock-skills:code-review"]
+    prompt: "核对每条 AC 并附证据"
+    accept: [[grep, AC-1]]
+```
+
+- stages 按顺序执行。先执行一个或多个 plan，合并结果并等待一次人工审批。再执行一个或多个
+  develop，最后至少一次 review。每个 Agent 节点可定义各自的 harness、skills、prompt 和 accept。
+  角色决定权限要求，实际沙箱由命令参数提供。review 仍须遵守 PASS / REWORK 输出协议。
+- 纯命令节点用 id 和 command，例 `command: [go, vet, ./...]`，可放在任一开发节点之后。
+  命令节点不启动模型。开发开始后，后续节点会收到前面节点的输出及验收证据。
+- accept 是依次执行的 argv 列表。命令在 worktree 中运行，stdin 是本节点的标准输出文本。
+  所有退出码必须为零。grep 只验证格式，行为正确性需由真实测试验证。
+  最后一个开发节点或其后必须有可执行检查。规划验收失败会中断，开发或评审验收失败会触发有限返工。
+  审批、路径检查、Git 快照一致性、三轮上限和发布策略由程序控制。暂不支持任意 DAG 和自定义跳转。
+- skills 可省略。短名按用户目录下 .agents/skills、.codex/skills、.claude/skills、
+  .gemini/config/skills 的顺序查找。插件使用 plugin:skill，如 mattpocock-skills:tdd。
+  匹配多版本时显式写绝对路径或 ~/.../SKILL.md。只选适合无人值守执行的可信 Skill。
+- 每次新任务绑定 Skill 路径与 SHA-256，审批与调用时检查变动。按声明顺序把 SKILL.md 正文和路径
+  加到该节点的输入中。只有入口文件参与校验，引用资料和脚本需要执行工具自己读取。
+  未自动安装插件、授予权限或调用子 Agent。正文会发送给所选模型，禁止包含密钥。
+- 每轮返工从开发阶段重新开始，复用当前工作树。devflow logs ID 可查节点 ID、Harness 与检查进度。
+  配置错误、未知字段、重复节点、缺失 Skill 或省略必需门禁会阻止任务启动。
 
 ## 命令行
 
