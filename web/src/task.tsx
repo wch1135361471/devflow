@@ -1,0 +1,231 @@
+import React, { useState, useEffect } from "react";
+import Markdown from "react-markdown";
+import { ArrowLeft, Check, RotateCcw, Circle, ShieldCheck, LoaderCircle, AlertCircle } from "lucide-react";
+import { api, Detail, phase, roles } from "./api";
+
+type Entry = { time: number; kind: string; id: string };
+function duration(ms: number) {
+  const n = Math.floor(ms / 1000);
+  return n < 60 ? n + "s" : Math.floor(n / 60) + "m " + (n % 60) + "s";
+}
+export default function Task({
+  d,
+  project,
+  id,
+  back,
+}: {
+  d: Detail;
+  project: string;
+  id: string;
+  back: () => void;
+}) {
+  const t = d.job.Task;
+  const [tab, pick] = useState("设计方案"),
+    [feedback, input] = useState(""),
+    [diff, set] = useState(""),
+    [error, warn] = useState(""),
+    [busy, wait] = useState(false),
+    [clock, tick] = useState(Date.now());
+  const events: Entry[] = d.events.split("\n").flatMap((s) => {
+    try {
+      return [JSON.parse(s)];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const latest = (kind: string, name?: string) =>
+    events.findLast((e) => e.kind === kind && (!name || e.id === name));
+  const round = latest("round");
+  const planning = latest("phase", "planning");
+  const pending = d.phase === "awaiting_approval";
+  useEffect(() => {
+    if (tab === "代码差异")
+      api("diff", { project, id })
+        .then(set)
+        .catch((e) => warn(e.message));
+  }, [tab, d.phase]);
+  useEffect(() => {
+    if (pending) pick("设计方案");
+  }, [pending]);
+  async function action(a: string) {
+    if (
+      a === "approve" &&
+      !confirm(
+        "批准 " +
+          d.version +
+          "？" +
+          (t.Publish ? "将推送到 " + t.Remote + " 并创建 PR。" : "仅在独立分支创建本地提交。"),
+      )
+    )
+      return;
+    wait(true);
+    warn("");
+    try {
+      await api(a, { project, id, version: d.version, value: feedback });
+      input("");
+      setTimeout(() => wait(false), 2000);
+    } catch (e) {
+      warn(String(e));
+      wait(false);
+    }
+  }
+  const steps = d.stages.map((s) => ({
+    id: s.ID,
+    role: s.Role || "command",
+    info: s.Harness || s.Command?.[0],
+  }));
+  const pos = steps.findIndex((x) => x.role !== "plan");
+  if (pos > 0) steps.splice(pos, 0, { id: "设计审批", role: "gate", info: "人工" });
+  return (
+    <>
+      <div className="inline bar">
+        <button onClick={back}>
+          <ArrowLeft />
+          任务中心
+        </button>
+        <code>{id}</code>
+        <em className={d.phase}>{phase[d.phase]}</em>
+        <div className="grow" />
+        {round && <small>第 {round.id} 轮</small>}
+      </div>
+      <h1>{t.Request.split("\n")[0]}</h1>
+      <small>
+        {t.Branch} · {t.Base?.slice(0, 8)} · {t.Publish ? "GitHub PR" : "仅本地交付"}
+      </small>
+      {(error || d.job.Error) && <div className="error">{error || d.job.Error}</div>}
+      {d.phase === "interrupted" && (
+        <button className="primary" disabled={busy} onClick={() => action("resume")}>
+          <RotateCcw />
+          恢复任务
+        </button>
+      )}
+      {d.phase === "completed" && (
+        <div className="success">
+          已交付 · {d.job.Candidate}
+          <br />
+          {d.tree}{" "}
+          {d.pr?.startsWith("https://") && (
+            <a href={d.pr} target="_blank" rel="noreferrer">
+              查看 PR
+            </a>
+          )}
+        </div>
+      )}
+      <div className="detail">
+        <section className="panel timeline">
+          <strong>节点进度</strong>
+          {steps.map((s) => {
+            const gate = s.role === "gate",
+              start = gate ? latest("phase", "developing") : latest("stage", s.id);
+            const valid =
+              start && start.time >= (s.role === "plan" || gate ? planning?.time || 0 : round?.time || 0);
+            const end = latest("pass", s.id),
+              done = d.phase === "completed" || (valid && (gate || (end && end.time >= start.time)));
+            const active = gate ? pending : !done && valid && latest("stage") === start;
+            const Icon = done
+              ? Check
+              : active
+                ? gate
+                  ? ShieldCheck
+                  : d.phase === "interrupted"
+                    ? AlertCircle
+                    : LoaderCircle
+                : Circle;
+            return (
+              <div key={s.id} className={"step " + (done ? "ok" : active ? "now" : "")}>
+                <Icon />
+                <div>
+                  <b>{s.id}</b>
+                  <small>
+                    {roles[s.role]} · {s.info}
+                  </small>
+                </div>
+                {!gate && valid && (
+                  <small>
+                    {duration(
+                      Math.max(
+                        0,
+                        (done
+                          ? end?.time || start.time
+                          : d.phase === "interrupted"
+                            ? latest("stop")?.time || clock
+                            : clock) - start.time,
+                      ),
+                    )}
+                  </small>
+                )}
+              </div>
+            );
+          })}
+        </section>
+        <section className="panel content">
+          <div className="tabs inline">
+            {["设计方案", "执行日志", "代码差异", "任务配置"].map((n) => (
+              <button key={n} className={tab === n ? "active" : ""} onClick={() => pick(n)}>
+                {n}
+              </button>
+            ))}
+          </div>
+          {tab === "设计方案" ? (
+            <>
+              <div className="request">{t.Request}</div>
+              <div className="markdown">
+                <Markdown skipHtml components={{ img: () => null }}>
+                  {t.Design || "正在等待设计产物，可切换至执行日志查看进度。"}
+                </Markdown>
+              </div>
+            </>
+          ) : (
+            <pre className={tab === "执行日志" ? "logs" : ""}>
+              {tab === "执行日志"
+                ? d.log
+                : tab === "代码差异"
+                  ? diff || "暂无 Git 可见差异"
+                  : JSON.stringify(t, null, 2)}
+            </pre>
+          )}
+          {pending && (
+            <div className="approval">
+              <strong>设计审批 · {d.version}</strong>
+              <small>
+                允许修改 {t.Paths.join(", ")} ·{" "}
+                {t.Publish ? "发布至 " + t.Remote + " → " + t.Target : "只提交到本地任务分支"}
+              </small>
+              <details>
+                <summary>查看执行器与验收命令</summary>
+                <pre>{JSON.stringify({ harnesses: t.Harnesses, stages: d.stages }, null, 2)}</pre>
+              </details>
+              <textarea
+                rows={2}
+                placeholder="需要修改？在这里写下反馈…"
+                value={feedback}
+                onChange={(e) => input(e.target.value)}
+              />
+              <div className="inline">
+                <button
+                  disabled={!feedback.trim() || busy}
+                  className="border"
+                  onClick={() => action("reject")}
+                >
+                  退回修改
+                </button>
+                <button
+                  className="primary"
+                  disabled={busy || !!feedback.trim()}
+                  onClick={() => action("approve")}
+                >
+                  <Check />
+                  批准并开发
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}

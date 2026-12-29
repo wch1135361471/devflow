@@ -80,6 +80,7 @@ func (t Task) commit(tree, snapshot string) (string, error) {
 func (t Task) build(tree string) (string, error) {
 	feedback := ""
 	for round := 1; round <= 3; round++ {
+		event(tree, "round", fmt.Sprint(round))
 		fmt.Println("Implementation round", round)
 		snapshot, reason, err := t.attempt(tree, feedback)
 		if err != nil {

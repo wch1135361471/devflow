@@ -8,6 +8,7 @@ if [ "${1:-}" = "--binary" ]; then
 else
     src=$(mktemp)
     trap 'rm -f "$src"' EXIT
+    (cd web && npm ci --ignore-scripts && npm run build)
     go build -o "$src" .
 fi
 for base in "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.gemini/config/skills"; do

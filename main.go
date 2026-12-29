@@ -24,6 +24,9 @@ func main() {
 }
 
 func cli(a []string) error {
+	if len(a) > 0 && a[0] == "ui" {
+		return serveUI(a[1:])
+	}
 	if len(a) == 3 && a[0] == "plan" {
 		return plan(a[1], a[2])
 	}

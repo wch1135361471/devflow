@@ -36,7 +36,11 @@ func project() (string, error) {
 	if err = os.Chdir(root); err != nil {
 		return "", err
 	}
-	common, err := git(".", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return projectStore(root)
+}
+
+func projectStore(root string) (string, error) {
+	common, err := git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", err
 	}
@@ -48,9 +52,9 @@ func project() (string, error) {
 	return path, os.MkdirAll(path, 0700)
 }
 
-func defaults() (Config, error) {
+func defaults(root string) (Config, error) {
 	var c Config
-	ref, err := git(".", "branch", "--show-current")
+	ref, err := git(root, "branch", "--show-current")
 	if err != nil {
 		return c, err
 	}
@@ -63,7 +67,7 @@ func defaults() (Config, error) {
 		c.Develop = Command{"claude", "-p", "--permission-mode", "acceptEdits", "--tools", "Read,Grep,Glob,Edit,Write"}
 		c.Review = Command{"claude", "-p", "--allowedTools", "Bash(git diff *)", "--tools", "Read,Grep,Glob,Bash"}
 	}
-	files, err := git(".", "ls-tree", "--name-only", "HEAD")
+	files, err := git(root, "ls-tree", "--name-only", "HEAD")
 	if err != nil {
 		return c, err
 	}
@@ -124,7 +128,7 @@ func config(root, path string) (Config, error) {
 	}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) && path == name {
-		c, err = defaults()
+		c, err = defaults(".")
 	} else if err == nil {
 		c, err = parseConfig(path, raw)
 	}

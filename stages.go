@@ -127,6 +127,7 @@ func (c Config) pipeline() []Stage {
 }
 
 func (t Task) invoke(tree string, s Stage, prompt string) (string, error) {
+	event(tree, "stage", s.ID)
 	fmt.Println("Stage", s.ID, s.Harness)
 	cmd := s.Command
 	if s.Harness != "" {
@@ -167,6 +168,7 @@ func (s Stage) accept(tree, out string) (string, error) {
 		}
 		fmt.Fprintf(&evidence, "\n%s acceptance %d passed: %s", s.ID, i+1, result)
 	}
+	event(tree, "pass", s.ID)
 	return evidence.String(), nil
 }
 

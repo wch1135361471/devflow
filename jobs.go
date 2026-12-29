@@ -15,7 +15,7 @@ import (
 	"syscall"
 )
 
-const usage = "devflow validate FILE | init [CONFIG] | start [--workflow FILE] REQUEST | list | " +
+const usage = "devflow ui [--no-open] | validate FILE | init [CONFIG] | start [--workflow FILE] REQUEST | list | " +
 	"status/review/logs/resume ID | " +
 	"reject ID FEEDBACK | approve ID VERSION"
 
@@ -94,6 +94,9 @@ func dispatch(a []string) error {
 	root, err := project()
 	if err != nil {
 		return err
+	}
+	if a[0] == "_transition" && len(a) >= 4 && validID.MatchString(a[3]) {
+		return transition(filepath.Join(root, a[3]), a[2:], a[1])
 	}
 	switch a[0] {
 	case "init":
@@ -191,13 +194,7 @@ func show(dir, action string) error {
 	if err != nil {
 		return err
 	}
-	phase := j.Phase
-	if phase == "planning" || phase == "developing" || phase == "publishing" {
-		if lock, e := acquire(dir); e == nil {
-			lock.Close()
-			phase = "interrupted"
-		}
-	}
+	phase := j.status(dir)
 	id := filepath.Base(dir)
 	fmt.Printf("%s %s v%d %s\n", id, phase, j.Revision, strings.Split(j.Task.Request, "\n")[0])
 	if j.Error != "" {
@@ -250,7 +247,8 @@ func (j job) check(dir string) error {
 	return nil
 }
 
-func update(dir string, a []string) error {
+func update(dir string, a []string) error { return transition(dir, a, "") }
+func transition(dir string, a []string, version string) error {
 	lock, err := acquire(dir)
 	if err != nil {
 		return err
@@ -259,6 +257,9 @@ func update(dir string, a []string) error {
 	j, err := loadJob(dir)
 	if err != nil {
 		return err
+	}
+	if version != "" && version != j.version() {
+		return errors.New("stale version")
 	}
 	switch {
 	case a[0] == "approve" && len(a) == 3:
@@ -276,6 +277,7 @@ func update(dir string, a []string) error {
 		if j.Phase != "awaiting_approval" {
 			return errors.New("not awaiting approval")
 		}
+
 		j.Task.Request += "\nRevision feedback: " + a[2]
 		j.Task.Design = ""
 		j.Revision++
@@ -340,11 +342,13 @@ func worker(dir string) error {
 	if err != nil {
 		return err
 	}
+	event(filepath.Join(dir, "tree"), "phase", j.Phase)
 	fmt.Println(j.Phase, "revision", j.Revision)
 	err = j.execute(dir)
 	if err != nil {
 		j.Error = err.Error()
 	}
+	event(filepath.Join(dir, "tree"), "stop", j.Phase)
 	if e := j.save(dir); e != nil {
 		return e
 	}
@@ -412,4 +416,15 @@ func (j *job) execute(dir string) error {
 	}
 	j.Phase = "completed"
 	return nil
+}
+
+func (j job) status(dir string) string {
+	phase := j.Phase
+	if phase == "planning" || phase == "developing" || phase == "publishing" {
+		if lock, e := acquire(dir); e == nil {
+			lock.Close()
+			phase = "interrupted"
+		}
+	}
+	return phase
 }
