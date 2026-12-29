@@ -43,6 +43,10 @@ export type Detail = {
     Candidate: string;
     Error: string;
     Task: {
+      Automatic?: boolean;
+      Report?: boolean;
+      Name?: string;
+      Check?: string[];
       Branch: string;
       Request: string;
       Design: string;
@@ -98,4 +102,34 @@ export function date(ms: number) {
     minute: "2-digit",
     hour12: false,
   });
+}
+
+export const kinds: Record<string, string> = {
+  feature: "功能开发",
+  bugfix: "问题修复",
+  refactor: "代码重构",
+  research: "技术调研",
+  review: "代码评审",
+  configured: "项目已配置流程",
+};
+export function progress(d: Detail) {
+  const t = d.job.Task;
+  if (d.phase === "awaiting_approval") return "设计已就绪，请核对范围和验收条件。";
+  if (d.phase === "interrupted") return "任务已中断，请查看错误和执行日志。";
+  if (d.phase === "completed") return t.Report ? "报告已生成，未修改项目。" : "执行已完成。";
+  if (d.phase === "publishing") return "正在提交交付结果…";
+  if (d.phase === "planning")
+    return t.Report ? "正在阅读代码，整理报告…" : "正在阅读源码，整理设计与验收条件…";
+  const e = d.events
+    .split("\n")
+    .reverse()
+    .find((x) => x.includes('"kind":"stage"'));
+  if (e) {
+    try {
+      const node = d.stages.find((s) => s.ID === JSON.parse(e).id);
+      if (node?.Role === "review") return "正在独立评审代码和验收证据…";
+      if (node?.Command?.length && !node.Role) return "正在执行项目检查…";
+    } catch {}
+  }
+  return "正在按批准的设计开发和验证…";
 }

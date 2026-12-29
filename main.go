@@ -107,9 +107,14 @@ func prepare(dir string, t *Task) error {
 
 	}
 	t.Branch = "devflow/" + filepath.Base(dir)
+	branchArgs := []string{"worktree", "add", "-b", t.Branch}
+	if t.Report {
+		t.Branch = ""
+		branchArgs = []string{"worktree", "add", "--detach"}
+	}
 	tree := filepath.Join(dir, "tree")
 	if _, statErr := os.Stat(tree); os.IsNotExist(statErr) {
-		if _, err = git(".", "worktree", "add", "-b", t.Branch, tree, t.Base); err != nil {
+		if _, err = git(".", append(branchArgs, tree, t.Base)...); err != nil {
 			return err
 		}
 	}
@@ -122,11 +127,23 @@ func prepare(dir string, t *Task) error {
 	prompt := "Reply in the request language. Allowed paths: " + strings.Join(t.Paths, ", ") + ". Read " +
 		"the repository and AGENTS.md. Do not modify files. Return a Markdown design with " +
 		"scope, source references, risks and numbered testable acceptance criteria. Request:\n" + t.Request
+	if t.Report {
+		prompt = "Read-only report in the request language. Inspect the HEAD snapshot and AGENTS.md. " +
+			"Do not modify anything or propose a design for approval. Request:\n" + t.Request
+	} else if t.Automatic {
+		prompt += "\nPaths above are suggestions. End with a single final line DEVFLOW_PATHS=[\"path/to/file\"] " +
+			"listing exact relative source and test files, including new ones. No dotfiles or commands."
+	}
 	if t.Design, err = t.design(tree, prompt); err != nil {
 		return err
 	}
 	if err = clean(tree, t.Base); err != nil {
 		return err
+	}
+	if t.Automatic && !t.Report {
+		if err = t.resolveScope(); err != nil {
+			return err
+		}
 	}
 	raw, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {

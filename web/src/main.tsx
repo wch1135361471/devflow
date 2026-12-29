@@ -25,7 +25,7 @@ import {
   X,
   PanelLeft,
 } from "lucide-react";
-import { api, send, phase, date, Summary, Detail, Catalog } from "./api";
+import { api, send, kinds, phase, date, Summary, Detail, Catalog } from "./api";
 import "./style.css";
 const Editor = lazy(() => import("./editor"));
 const Task = lazy(() => import("./task"));
@@ -60,9 +60,29 @@ function App() {
     [skill, preview] = useState(""),
     [text, show] = useState(""),
     [menu, toggle] = useState(false);
+  const [intent, intend] = useState("");
+  const mode = flow.startsWith("@") ? flow.slice(1) : "";
+  const custom = mode ? "" : flow;
+  useEffect(() => {
+    intend("");
+    if (!project || custom) return;
+    let valid = true;
+    const timer = setTimeout(
+      () =>
+        api("intent", { project, mode, value: request })
+          .then((k) => {
+            if (valid) intend(k);
+          })
+          .catch(() => {}),
+      180,
+    );
+    return () => {
+      valid = false;
+      clearTimeout(timer);
+    };
+  }, [project, request, flow]);
   const title = (p: string) => projects[p]?.Path.split("/").pop() || "选择项目";
-  const group = (s: string) =>
-    ["planning", "developing", "publishing"].includes(s) ? "running" : s;
+  const group = (s: string) => (["planning", "developing", "publishing"].includes(s) ? "running" : s);
   const visible = tasks.filter((t) =>
     page === 0
       ? t.Project === project
@@ -183,8 +203,15 @@ function App() {
   function start() {
     if (!request.trim() || busy) return;
     act(async () => {
-      const task = await api("start", { project, value: request, flow, version: flows[flow] });
+      const task = await api("start", {
+        project,
+        value: request,
+        mode,
+        flow: custom,
+        version: flows[custom],
+      });
       type("");
+      pick("");
       open(project, task);
     });
   }
@@ -193,9 +220,7 @@ function App() {
       <Inbox size={31} />
       <strong>{page === 1 && (filter || query) ? "未找到匹配的任务" : "还没有任务"}</strong>
       <span>
-        {page === 0
-          ? "提交上方需求后，可在这里查看执行进度。"
-          : "调整筛选条件，或在工作台发起新任务。"}
+        {page === 0 ? "提交上方需求后，可在这里查看执行进度。" : "调整筛选条件，或在工作台发起新任务。"}
       </span>
     </div>
   );
@@ -210,15 +235,11 @@ function App() {
       </div>
       {visible.length
         ? visible.slice(0, page === 0 ? 6 : undefined).map((t) => (
-            <button
-              className="row"
-              key={t.Project + t.ID}
-              onClick={() => open(t.Project, t.ID)}
-            >
+            <button className="row" key={t.Project + t.ID} onClick={() => open(t.Project, t.ID)}>
               <span>
                 <b>{t.Title}</b>
                 <small>
-                  {t.ID} · {t.Name || "默认流程"}
+                  {t.ID} · {kinds[t.Name] || t.Name || "项目流程"}
                 </small>
               </span>
               <span>{title(t.Project)}</span>
@@ -262,7 +283,7 @@ function App() {
           </button>
         </div>
         <label>工作空间</label>
-        {nav.map(([name, I], i) => (
+        {nav.slice(0, 3).map(([name, I], i) => (
           <button
             key={i}
             className={page === i || (page === 5 && i === 1) ? "active" : ""}
@@ -275,6 +296,17 @@ function App() {
             )}
           </button>
         ))}
+        <div className="sideSettings">
+          <label>设置</label>
+          <button className={page === 3 ? "active" : ""} onClick={() => navigate(3)}>
+            <FolderGit2 />
+            项目管理
+          </button>
+          <button className={page === 4 ? "active" : ""} onClick={() => navigate(4)}>
+            <Blocks />
+            执行器与技能
+          </button>
+        </div>
         <div className="foot">
           <div>
             <i className={live ? "dot" : "dot off"} />
@@ -308,20 +340,11 @@ function App() {
           )}
           {page === 0 && (
             <>
-              <div className="between">
-                <h1>工作台</h1>
-                <button onClick={() => navigate(2)}>
-                  <Settings2 />
-                  管理工作流
-                </button>
+              <div className="intro">
+                <h1>今天想做什么？</h1>
+                <p>描述需求，DevFlow 会自动选择流程和工具。修改代码前，先由你审批设计。</p>
               </div>
               <section className="composer">
-                <div className="inline">
-                  <span className="spark">
-                    <SquareTerminal />
-                  </span>
-                  <strong>发起新任务</strong>
-                </div>
                 <textarea
                   aria-label="需求"
                   placeholder="描述你想实现的功能，或粘贴要修复的问题…"
@@ -335,65 +358,119 @@ function App() {
                   {picker}
                   <div className="picker">
                     <Workflow />
-                    <select
-                      aria-label="工作流"
-                      value={flow}
-                      onChange={(e) => pick(e.target.value)}
-                    >
-                      <option value="">项目默认流程</option>
-                      {Object.keys(flows).map((k) => (
-                        <option key={k}>{k}</option>
-                      ))}
+                    <select aria-label="工作流" value={flow} onChange={(e) => pick(e.target.value)}>
+                      <option value="">{intent === "configured" ? "项目默认流程" : "自动选择流程"}</option>
+                      <optgroup label="内置流程">
+                        <option value="@auto">自动匹配 · 仅本地</option>
+                        {Object.entries(kinds)
+                          .filter(([k]) => k !== "configured")
+                          .map(([k, n]) => (
+                            <option key={k} value={"@" + k}>
+                              {n}
+                            </option>
+                          ))}
+                      </optgroup>
+                      {Object.keys(flows).length > 0 && (
+                        <optgroup label="自定义">
+                          {Object.keys(flows).map((k) => (
+                            <option value={k} key={k}>
+                              {k}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
                   <div className="grow" />
                   {project ? (
-                    <button
-                      disabled={busy || !request.trim()}
-                      className="primary"
-                      onClick={start}
-                    >
-                      启动任务 <ArrowUpRight />
+                    <button disabled={busy || !request.trim()} className="primary" onClick={start}>
+                      {["review", "research"].includes(intent) ? "生成报告" : "开始任务"} <ArrowUpRight />
                     </button>
                   ) : (
                     add
                   )}
                 </div>
               </section>
-              <div className="metrics">
-                {[
-                  ["running", "执行中", Play],
-                  ["awaiting_approval", "待审批", ShieldCheck],
-                  ["completed", "已完成", CheckCircle2],
-                  ["interrupted", "已中断", SquareTerminal],
-                ].map(([k, n, Icon]: any) => (
-                  <button
-                    key={k}
-                    className={k}
-                    onClick={() => {
-                      navigate(1);
-                      only(k);
-                    }}
-                  >
-                    <span>
-                      <Icon />
-                    </span>
-                    <div>
-                      <small>{n}</small>
-                      <strong>{tasks.filter((t) => group(t.Phase) === k).length}</strong>
+              {request.trim() && intent && (
+                <div className="hint">
+                  {kinds[intent]} ·{" "}
+                  {intent === "configured"
+                    ? "沿用项目配置"
+                    : ["review", "research"].includes(intent)
+                      ? "只读，不提交代码"
+                      : "先审设计，再开发 · 本地提交"}
+                </div>
+              )}
+              {visible.length === 0 && (
+                <div className="examples">
+                  {["添加用户列表筛选", "修复重复提交问题", "评审一下最近提交"].map((q) => (
+                    <button key={q} onClick={() => type(q)}>
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {["awaiting_approval", "interrupted", "running", "completed"].map((key, i) => {
+                const ts = visible.filter((t) => group(t.Phase) === key);
+                if (!ts.length) return null;
+                return (
+                  <section key={key} className="queue">
+                    <div className="between">
+                      <h2>
+                        {["待你审批", "需要处理", "正在进行", "最近完成"][i]} <span>{ts.length}</span>
+                      </h2>
+                      <button
+                        onClick={() => {
+                          navigate(1);
+                          only(key);
+                        }}
+                      >
+                        查看全部 <ArrowRight />
+                      </button>
                     </div>
-                    <ChevronRight />
-                  </button>
-                ))}
-              </div>
-              <div className="between">
-                <h2>最近任务</h2>
-                <button onClick={() => navigate(1)}>
-                  全部任务
-                  <ArrowRight />
-                </button>
-              </div>
-              {rows}
+                    <div className="table">
+                      {ts.slice(0, 5).map((t) => (
+                        <button className="workitem" key={t.ID} onClick={() => open(t.Project, t.ID)}>
+                          <em className={key}>{phase[t.Phase]}</em>
+                          <div className="grow">
+                            <b>{t.Title}</b>
+                            <small>
+                              {kinds[t.Name] || t.Name || "项目流程"} · {t.ID}
+                            </small>
+                          </div>
+                          <time>{date(t.Updated)}</time>
+                          <strong>
+                            {["审阅设计", "查看原因", "查看进度", "查看结果"][i]}
+                            <ChevronRight />
+                          </strong>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
+              {!visible.length && (
+                <div className="welcome">
+                  <div>
+                    <SquareTerminal />
+                    描述需求
+                  </div>
+                  <ChevronRight />
+                  <div>
+                    <ShieldCheck />
+                    审批设计
+                  </div>
+                  <ChevronRight />
+                  <div>
+                    <CheckCircle2 />
+                    查看交付
+                  </div>
+                </div>
+              )}
+              <button className="advanced" onClick={() => navigate(2)}>
+                <Settings2 />
+                高级工作流设置
+              </button>
             </>
           )}
           {page === 1 && (
@@ -586,11 +663,7 @@ function App() {
               </div>
               <div className="between">
                 <h2>Skills · {Object.keys(catalog.skills).length}</h2>
-                <input
-                  placeholder="搜索技能"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                />
+                <input placeholder="搜索技能" value={query} onChange={(e) => search(e.target.value)} />
               </div>
               {skill && (
                 <section className="panel">

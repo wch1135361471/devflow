@@ -119,7 +119,7 @@ func (u *dashboard) persist() error {
 	return atomicWrite(filepath.Join(u.home, "projects.json"), raw)
 }
 
-type request struct{ Action, Project, ID, Value, Version, Flow string }
+type request struct{ Action, Project, ID, Value, Version, Flow, Mode string }
 
 func (u *dashboard) routes() http.Handler {
 	files, _ := fs.Sub(site, "web/dist")
@@ -196,6 +196,14 @@ func (u *dashboard) call(q request) (any, error) {
 		return nil, errors.New("请先添加 Git 项目")
 	}
 	switch q.Action {
+	case "intent":
+		if q.Mode == "" && exists(filepath.Join(p.Root, "project.json")) {
+			return "configured", nil
+		}
+		if q.Mode != "" && q.Mode != "auto" {
+			return q.Mode, nil
+		}
+		return classify(q.Value), nil
 	case "flows", "validate", "save", "remove", "template":
 		return p.flows(q)
 	case "start":
@@ -207,6 +215,12 @@ func (u *dashboard) call(q request) (any, error) {
 			return nil, err
 		}
 		cmd := Command{exe, "start"}
+		if q.Mode != "" {
+			if q.Flow != "" {
+				return nil, errors.New("choose one workflow")
+			}
+			cmd = append(cmd, "--mode", q.Mode)
+		}
 		if q.Flow != "" {
 			path, err := p.flowFile(q.Flow)
 			if err != nil {

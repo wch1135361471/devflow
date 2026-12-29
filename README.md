@@ -37,6 +37,7 @@ flowchart TD
 | web/src | 工作台、节点编辑器、审批和进度 | React + TypeScript，按需加载画布 |
 | ui.go / ui_data.go | 会话校验、项目索引、工作流存储和事件流 | 通过 CLI 启动独立 Worker |
 | skills/devflow | 对话入口，展示设计和审批结果 | 不执行模型输出里的命令 |
+| auto.go | 识别需求、选择执行器和 Skills、校验修改清单 | 复用既有节点与审批机制，自动模式只在本地交付 |
 | project.go | 识别项目、保存用户配置 | 不加载仓库中的任意配置 |
 | stages.go | 解析 YAML、验证顺序、传递节点输出和运行验收命令 | 保留人工审批和提交门禁 |
 | skill.go | 解析已有 Skill、记录并校验内容摘要 | 不下载、不复制插件 |
@@ -67,7 +68,7 @@ macOS 或 Linux 上从源码安装需要 Go 1.22+、Git、Node.js 22+ 和 npm。
 - 查看设计后回复「补充跨租户测试，重新设计」或「批准刚才展示的版本，后台开发」。
 - 切换客户端时在同一仓库说「用 devflow 列出任务，展示任务 ID 对应的设计」。核对后再审批。
 
-对话入口与执行器独立。默认优先使用 PATH 中的 Codex，否则尝试 Claude Code。
+对话入口与执行器独立。自动模式优先检测已登录的 Codex，随后尝试 Claude Code。
 Antigravity 可作为入口，执行仍需本机可用的 CLI。宿主可能要求许可才能写入用户配置目录、
 创建 worktree 或启动后台进程。若宿主回收子进程，可在普通终端恢复。没有自动消息推送。
 
@@ -76,6 +77,27 @@ Antigravity 可作为入口，执行仍需本机可用的 CLI。宿主可能要�
 在项目目录中运行 `devflow ui`，浏览器将自动打开。首次启动会加入当前 Git 仓库。
 如果系统无法自动打开浏览器，用 `devflow ui --no-open` 打印的完整链接访问。
 默认仅监听 127.0.0.1:7391，端口占用可用 `devflow ui --port 7392`。
+
+**日常使用只需描述需求、审批设计。** 在工作台输入「修复导出空文件时的崩溃」，点击「开始任务」。
+查看设计、允许修改的文件和测试命令，批准或写下反馈退回。批准后后台执行开发、测试、评审与有限返工。
+只读评审和调研直接生成报告，无需审批。工作台优先展示待审批任务。
+
+### 自动选择如何工作
+
+1. Web 预览和 CLI 共用本地中英文关键词规则，无需额外模型调用。依次匹配评审、调研、修复、重构，
+   其余按功能开发处理。混合需求可能误判，可在提交前用下拉框指定类型。
+2. 自动选择已安装、有登录状态或对应环境凭据的执行器，同一任务沿用该工具，各角色独立调用。
+   规划优先匹配 `codebase-design`，修复使用 `diagnosing-bugs`，开发、评审和调研分别匹配
+   `tdd`、`code-review`、`research`。先查本机同名 Skill，再查 mattpocock-skills 插件。
+   缺失时用内置指令，不下载插件。选定的 Skill 内容会随提示发送给执行器。
+3. 开发类任务从 HEAD 检测 Go、pytest、Node test 脚本、Cargo、Maven、Gradle 或 Make test。
+   未识别验收命令时停止，请在高级工作流中指定。设计必须给出修改清单，自动模式不支持隐藏路径。
+   只读任务使用独立的 HEAD 快照，不含未提交改动，也不创建开发分支。
+4. 已有 `project.json` 的项目沿用原配置。选择「自动匹配 · 仅本地」可临时覆盖。
+   CLI 也可用 `devflow start --mode auto '修复导出崩溃'`，或指定 feature、bugfix、refactor、review、research。
+   使用 `devflow review ID` 阅读已完成的只读报告。
+
+### 高级工作流设置
 
 1. 在「项目管理」添加可信本地 Git 仓库的绝对路径。移出列表不会删除项目、任务或提交。
 2. 在「工作流」新建模板，或通过上传按钮导入 YAML。点击节点选择 Harness、Skills、
@@ -190,8 +212,8 @@ devflow resume 12ab34cd                 # 仅用于已中断任务
 ```
 
 ID 与版本为示例。review 打印真实审批命令，Skill 负责传递版本。
-start 自动生成配置，识别常见源码目录、Go、pytest 和 npm 测试。检测失败时按提示修改
-project.json。devflow init 可查看路径，devflow init FILE 可导入已核对的 JSON 配置。
+新仓库直接使用 devflow start，每次按需求匹配，不写入默认配置。devflow init 会创建或读取固定的
+project.json，devflow init FILE 可导入已核对的 JSON 或 YAML 配置。
 配置只影响新任务。默认从本地 HEAD 建立独立分支，不含未提交改动，不自动合并。
 完成后 status 输出提交、分支和 worktree。使用 git show 查看本地提交。
 

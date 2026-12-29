@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import Markdown from "react-markdown";
 import { ArrowLeft, Check, RotateCcw, Circle, ShieldCheck, LoaderCircle, AlertCircle } from "lucide-react";
-import { api, Detail, phase, roles } from "./api";
+import { api, Detail, phase, roles, kinds, progress } from "./api";
 
 type Entry = { time: number; kind: string; id: string };
 function duration(ms: number) {
@@ -20,7 +20,9 @@ export default function Task({
   back: () => void;
 }) {
   const t = d.job.Task;
-  const [tab, pick] = useState("设计方案"),
+  const report = t.Report === true;
+  const label = report ? "分析报告" : "设计方案";
+  const [tab, pick] = useState(label),
     [feedback, input] = useState(""),
     [diff, set] = useState(""),
     [error, warn] = useState(""),
@@ -49,11 +51,12 @@ export default function Task({
         .catch((e) => warn(e.message));
   }, [tab, d.phase]);
   useEffect(() => {
-    if (pending) pick("设计方案");
+    if (pending) pick(label);
   }, [pending]);
   async function action(a: string) {
     if (
       a === "approve" &&
+      t.Publish &&
       !confirm(
         "批准 " +
           d.version +
@@ -94,8 +97,21 @@ export default function Task({
       </div>
       <h1>{t.Request.split("\n")[0]}</h1>
       <small>
-        {t.Branch} · {t.Base?.slice(0, 8)} · {t.Publish ? "GitHub PR" : "仅本地交付"}
+        {kinds[t.Name || ""] || t.Name || "项目流程"} · {t.Base?.slice(0, 8)} ·{" "}
+        {report ? "只读" : t.Publish ? "GitHub PR" : "仅本地交付"}
       </small>
+      <p className="statusline">{progress(d)}</p>
+      {t.Automatic && (
+        <details className="chosen">
+          <summary>自动配置 · {t.Harnesses.planner?.[0]}</summary>
+          {d.stages.map((s) => (
+            <p key={s.ID}>
+              {roles[s.Role || "command"]} ·{" "}
+              {s.Harness ? t.Harnesses[s.Harness]?.[0] : s.Command?.join(" ")} {s.Skills?.join(", ")}
+            </p>
+          ))}
+        </details>
+      )}
       {(error || d.job.Error) && <div className="error">{error || d.job.Error}</div>}
       {d.phase === "interrupted" && (
         <button className="primary" disabled={busy} onClick={() => action("resume")}>
@@ -103,7 +119,7 @@ export default function Task({
           恢复任务
         </button>
       )}
-      {d.phase === "completed" && (
+      {!report && d.phase === "completed" && (
         <div className="success">
           已交付 · {d.job.Candidate}
           <br />
@@ -164,13 +180,15 @@ export default function Task({
         </section>
         <section className="panel content">
           <div className="tabs inline">
-            {["设计方案", "执行日志", "代码差异", "任务配置"].map((n) => (
-              <button key={n} className={tab === n ? "active" : ""} onClick={() => pick(n)}>
-                {n}
-              </button>
-            ))}
+            {(report ? [label, "执行日志", "任务配置"] : [label, "执行日志", "代码差异", "任务配置"]).map(
+              (n) => (
+                <button key={n} className={tab === n ? "active" : ""} onClick={() => pick(n)}>
+                  {n}
+                </button>
+              ),
+            )}
           </div>
-          {tab === "设计方案" ? (
+          {tab === label ? (
             <>
               <div className="request">{t.Request}</div>
               <div className="markdown">
@@ -190,7 +208,8 @@ export default function Task({
           )}
           {pending && (
             <div className="approval">
-              <strong>设计审批 · {d.version}</strong>
+              <strong>审批设计 · {d.version}</strong>
+              {t.Check?.length && <small>验收命令 · {t.Check.join(" ")}</small>}
               <small>
                 允许修改 {t.Paths.join(", ")} ·{" "}
                 {t.Publish ? "发布至 " + t.Remote + " → " + t.Target : "只提交到本地任务分支"}

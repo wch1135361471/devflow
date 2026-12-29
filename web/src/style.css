@@ -832,3 +832,140 @@ summary {
     transition: none !important;
   }
 }
+.sideSettings {
+  margin-top: auto;
+  display: grid;
+  gap: 4px;
+}
+.sideSettings label {
+  padding: 0 14px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.sideSettings button {
+  justify-content: flex-start;
+  padding: 12px 14px;
+  gap: 12px;
+}
+.sideSettings .active {
+  color: var(--accent);
+  background: var(--surface);
+}
+.foot {
+  margin-top: 12px;
+}
+.intro {
+  margin-top: 22px;
+}
+.intro h1 {
+  font-size: 30px;
+  letter-spacing: -1px;
+}
+.intro p,
+.statusline,
+.chosen,
+.advanced {
+  color: var(--sub);
+  line-height: 1.65;
+}
+.composer textarea {
+  height: 130px;
+}
+.hint {
+  margin: 12px 4px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.examples,
+.welcome,
+.welcome div,
+.workitem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.examples {
+  margin: 16px 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.examples button {
+  font-size: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 20px;
+  padding: 7px 13px;
+}
+.welcome {
+  padding: 40px 0;
+  justify-content: center;
+  gap: 24px;
+  color: var(--sub);
+}
+.welcome div {
+  font-weight: 500;
+}
+.welcome div svg {
+  color: var(--accent);
+  width: 19px;
+}
+.welcome > svg {
+  width: 14px;
+  opacity: 0.45;
+}
+.queue {
+  margin-top: 32px;
+}
+.queue h2 span {
+  font-size: 13px;
+  color: var(--sub);
+  margin-left: 6px;
+}
+.workitem {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 15px 20px;
+  gap: 16px;
+}
+.workitem:last-child {
+  border: none;
+}
+.workitem strong {
+  color: var(--accent);
+  font-size: 13px;
+}
+.workitem b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+.advanced {
+  margin: 24px auto;
+  font-size: 13px;
+}
+.chosen {
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .workitem time {
+    display: none;
+  }
+  .workitem {
+    gap: 8px;
+    padding: 12px;
+  }
+  .welcome,
+  .welcome div {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .examples button {
+    padding: 6px;
+  }
+  .intro {
+    margin-top: 0;
+  }
+}

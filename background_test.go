@@ -50,6 +50,16 @@ func TestBackgroundLifecycle(t *testing.T) {
 	remote := filepath.Join(root, "remote.git")
 	call(true, "git", "clone", "--bare", ".", remote)
 	call(true, "git", "remote", "add", "origin", remote)
+	write("codex", `#!/bin/sh
+if [ "$1" = login ]; then exit 0; fi
+req=$(cat)
+case "$req" in
+ *"Read-only report"*) echo "analysis complete" ;;
+ *"First line exactly PASS"*) printf "PASS\nverified" ;;
+ *"Approved design:"*) echo "print(1)" > app.py; echo done ;;
+ *) printf 'test plan\nDEVFLOW_PATHS=["app.py"]\n' ;;
+esac`)
+	write("python3", "#!/bin/sh\ntest -s app.py")
 	call(true, binary, "init")
 	write("config", `{"publish":true,"target":"main","paths":["app.py"],"plan":["cat"],
  "develop":["sh","-c","echo changed >> app.py; echo ok"],"check":["test","-s","app.py"],
@@ -109,6 +119,26 @@ esac`)
 	if !strings.Contains(log, "Implementation round 2") || !strings.Contains(log, "AC-1 verified") {
 		t.Fatal(log)
 	}
+	result = strings.Fields(call(true, binary, "start", "--mode", "auto", "修复应用崩溃"))
+	id = result[len(result)-4]
+	wait("awaiting_approval")
+	review := call(true, binary, "review", id)
+	if !strings.Contains(review, "bugfix") || strings.Contains(review, "DEVFLOW_PATHS") {
+		t.Fatal(review)
+	}
+	call(true, binary, "approve", id, version())
+	wait("completed")
+	branches := call(true, "git", "branch", "--list")
+	result = strings.Fields(call(true, binary, "start", "--mode", "auto", "调研接口设计"))
+	id = result[len(result)-4]
+	wait("completed")
+	if !strings.Contains(call(true, binary, "review", id), "analysis complete") {
+		t.Fatal("missing report")
+	}
+	if branches != call(true, "git", "branch", "--list") {
+		t.Fatal("read-only task created branch")
+	}
+	call(false, binary, "approve", id, "invalid")
 	call(true, "git", "remote", "add", "origin", remote)
 	call(true, binary, "init", "config")
 	result = strings.Fields(call(true, binary, "start", "remote feature"))

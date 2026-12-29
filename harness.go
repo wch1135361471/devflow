@@ -13,6 +13,8 @@ import (
 type Command []string
 
 type Config struct {
+	Automatic bool `json:",omitempty"`
+	Report    bool `json:",omitempty"`
 	Publish   bool
 	Paths     []string
 	Plan      Command

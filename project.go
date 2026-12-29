@@ -59,18 +59,17 @@ func defaults(root string) (Config, error) {
 		return c, err
 	}
 	c.Target = ref
-	c.Plan = Command{"codex", "exec", "--sandbox", "read-only", "--ephemeral", "-"}
-	c.Review = c.Plan
-	c.Develop = Command{"codex", "exec", "--sandbox", "workspace-write", "-"}
-	if _, err = exec.LookPath("codex"); err != nil {
-		c.Plan = Command{"claude", "-p", "--tools", "Read,Grep,Glob", "--output-format", "text"}
-		c.Develop = Command{"claude", "-p", "--permission-mode", "acceptEdits", "--tools", "Read,Grep,Glob,Edit,Write"}
-		c.Review = Command{"claude", "-p", "--allowedTools", "Bash(git diff *)", "--tools", "Read,Grep,Glob,Bash"}
+	name := "codex"
+	if _, err = exec.LookPath(name); err != nil {
+		name = "claude"
 	}
+	c.Plan, c.Develop, c.Review = harnessCommands(name)
 	files, err := git(root, "ls-tree", "--name-only", "HEAD")
 	if err != nil {
 		return c, err
 	}
+	fileset := "\n" + files + "\n"
+	has := func(name string) bool { return strings.Contains(fileset, "\n"+name+"\n") }
 	for _, f := range strings.Split(files, "\n") {
 		switch f {
 		case "go.mod":
@@ -81,14 +80,43 @@ func defaults(root string) (Config, error) {
 			}
 		case "package.json":
 			if c.Check == nil {
-				c.Check = Command{"npm", "test"}
+				pkg, err := git(root, "show", "HEAD:package.json")
+				var manifest struct{ Scripts map[string]string }
+				valid := err == nil && json.Unmarshal([]byte(pkg), &manifest) == nil
+				if valid && manifest.Scripts["test"] != "" {
+					pm := "npm"
+					if has("pnpm-lock.yaml") {
+						pm = "pnpm"
+					} else if has("yarn.lock") {
+						pm = "yarn"
+					}
+					c.Check = Command{pm, "test"}
+				}
 			}
-		case "src", "tests", "test", "internal", "pkg", "cmd", "lib", "app":
+		case "src", "tests", "web", "backend", "frontend", "packages", "services", "test",
+			"internal", "pkg", "cmd", "lib", "app":
 			c.Paths = append(c.Paths, f)
 		default:
 			if strings.HasSuffix(f, ".go") || strings.HasSuffix(f, ".py") {
 				c.Paths = append(c.Paths, f)
 			}
+		}
+	}
+	if len(c.Check) == 0 {
+		switch {
+		case has("Cargo.toml"):
+			c.Check = Command{"cargo", "test"}
+		case has("pom.xml"):
+			c.Check = Command{"mvn", "test"}
+		case has("build.gradle") || has("build.gradle.kts"):
+			c.Check = Command{"gradle", "test"}
+		case has("Makefile"):
+			makefile, _ := git(root, "show", "HEAD:Makefile")
+			if strings.Contains("\n"+makefile, "\ntest:") {
+				c.Check = Command{"make", "test"}
+			}
+		case has("tests") && has("setup.py"):
+			c.Check = Command{"python3", "-m", "pytest"}
 		}
 	}
 	return c, nil

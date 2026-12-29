@@ -15,7 +15,8 @@ import (
 	"syscall"
 )
 
-const usage = "devflow ui [--no-open] | validate FILE | init [CONFIG] | start [--workflow FILE] REQUEST | list | " +
+const usage = "devflow ui [--no-open] | validate FILE | init [CONFIG] | " +
+	"start [--workflow FILE | --mode MODE] REQUEST | list | " +
 	"status/review/logs/resume ID | " +
 	"reject ID FEEDBACK | approve ID VERSION"
 
@@ -75,7 +76,11 @@ func dispatch(a []string) error {
 		}
 		return nil
 	}
-	var file string
+	var file, mode string
+	if len(a) == 4 && a[0] == "start" && a[1] == "--mode" {
+		mode = a[2]
+		a = []string{"start", a[3]}
+	}
 	if len(a) == 4 && a[0] == "start" && a[1] == "--workflow" {
 		path, err := filepath.Abs(a[2])
 		if err != nil {
@@ -109,7 +114,7 @@ func dispatch(a []string) error {
 		if len(a) != 2 || strings.TrimSpace(a[1]) == "" {
 			return errors.New(usage)
 		}
-		return start(root, a[1], file)
+		return start(root, a[1], file, mode)
 	case "list":
 		entries, err := os.ReadDir(root)
 		if err != nil {
@@ -139,14 +144,8 @@ func dispatch(a []string) error {
 	return update(dir, a)
 }
 
-func start(root, request, file string) error {
-	var c Config
-	var err error
-	if file != "" {
-		c, err = loadConfig(file)
-	} else {
-		c, err = config(root, "")
-	}
+func start(root, request, file, mode string) error {
+	c, err := chooseConfig(root, request, file, mode)
 	if err != nil {
 		return err
 	}
@@ -199,6 +198,14 @@ func show(dir, action string) error {
 	fmt.Printf("%s %s v%d %s\n", id, phase, j.Revision, strings.Split(j.Task.Request, "\n")[0])
 	if j.Error != "" {
 		fmt.Println(j.Error)
+	}
+	if j.Phase == "completed" && j.Task.Report {
+		if action == "review" {
+			fmt.Println(j.Task.Design)
+		} else {
+			fmt.Println("Report ready: devflow review", id)
+		}
+		return nil
 	}
 	if j.Phase == "completed" && !j.Task.Publish {
 		fmt.Println("Local commit:", j.Candidate, j.Task.Branch, filepath.Join(dir, "tree"))
@@ -368,6 +375,9 @@ func (j *job) execute(dir string) error {
 		}
 		j.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 		j.Phase = "awaiting_approval"
+		if j.Task.Report {
+			j.Phase = "completed"
+		}
 		return nil
 	case "developing", "publishing":
 		if err := j.check(dir); err != nil {
