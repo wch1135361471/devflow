@@ -120,7 +120,11 @@ func dispatch(a []string) error {
 		}
 		return start(root, a[1], file, mode)
 	case "memory":
-		fmt.Println(memory(root))
+		notes := memory(root)
+		if notes == "" {
+			notes = "暂无项目经验"
+		}
+		fmt.Println(notes)
 		return nil
 	case "list":
 		entries, err := os.ReadDir(root)
