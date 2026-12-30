@@ -116,7 +116,7 @@ func automatic(kind string) (Config, error) {
 		if kind == "bugfix" {
 			skill = "diagnosing-bugs"
 		}
-		first.Skills = availableSkill(skill)
+		first.Skills = append(availableSkill(skill), availableSkill("grilling")...)
 		c.Harnesses["writer"] = write
 		c.Harnesses["reviewer"] = review
 		c.Stages = []Stage{first,
@@ -132,14 +132,9 @@ func automatic(kind string) (Config, error) {
 }
 
 // Only accept file paths from a planner. Commands and publishing are never model-controlled.
-func (t *Task) resolveScope() error {
-	body, raw, ok := strings.Cut(t.Design, "\nDEVFLOW_PATHS=")
-	if !ok {
-		return errors.New("设计缺少文件清单，请重新规划")
-	}
-	var paths []string
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &paths); err != nil || len(paths) == 0 {
-		return errors.New("设计未提供有效的文件清单，请重试规划")
+func (t *Task) resolveScope(paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("设计缺少文件清单")
 	}
 	for _, p := range paths {
 		hidden := strings.HasPrefix(p, ".") || strings.Contains(p, "/.")
@@ -148,7 +143,6 @@ func (t *Task) resolveScope() error {
 		}
 	}
 	t.Paths = paths
-	t.Design = body
 	return t.validate()
 }
 

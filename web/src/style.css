@@ -393,6 +393,7 @@ header .picker {
 .publishing {
   --tone: var(--accent);
 }
+.awaiting_answer,
 .awaiting_approval {
   --tone: var(--orange);
 }

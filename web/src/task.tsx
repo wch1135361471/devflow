@@ -43,6 +43,7 @@ export default function Task({
     events.findLast((e) => e.kind === kind && (!name || e.id === name));
   const round = latest("round");
   const planning = latest("phase", "planning");
+  const asking = d.phase === "awaiting_answer";
   const pending = d.phase === "awaiting_approval";
   useEffect(() => {
     if (tab === "代码差异")
@@ -51,8 +52,8 @@ export default function Task({
         .catch((e) => warn(e.message));
   }, [tab, d.phase]);
   useEffect(() => {
-    if (pending) pick(label);
-  }, [pending]);
+    if (pending || asking) pick(label);
+  }, [pending, asking]);
   async function action(a: string) {
     if (
       a === "approve" &&
@@ -101,6 +102,20 @@ export default function Task({
         {report ? "只读" : t.Publish ? "GitHub PR" : "仅本地交付"}
       </small>
       <p className="statusline">{progress(d)}</p>
+      {asking && (
+        <div className="approval">
+          <strong>{t.Question}</strong>
+          <textarea
+            aria-label="补充需求"
+            placeholder="输入你的决定…"
+            value={feedback}
+            onChange={(e) => input(e.target.value)}
+          />
+          <button className="primary" disabled={busy || !feedback.trim()} onClick={() => action("answer")}>
+            回答并继续设计
+          </button>
+        </div>
+      )}
       {t.Automatic && (
         <details className="chosen">
           <summary>自动配置 · {t.Harnesses.planner?.[0]}</summary>
@@ -113,12 +128,15 @@ export default function Task({
         </details>
       )}
       {(error || d.job.Error) && <div className="error">{error || d.job.Error}</div>}
-      {d.phase === "interrupted" && (
-        <button className="primary" disabled={busy} onClick={() => action("resume")}>
-          <RotateCcw />
-          恢复任务
-        </button>
-      )}
+      {d.phase === "interrupted" &&
+        (t.Steps && d.job.Progress.Round >= 3 ? (
+          <p>已达到三轮上限，请根据验收记录调整需求后重新发起。</p>
+        ) : (
+          <button className="primary" disabled={busy} onClick={() => action("resume")}>
+            <RotateCcw />
+            恢复任务
+          </button>
+        ))}
       {!report && d.phase === "completed" && (
         <div className="success">
           已交付 · {d.job.Candidate}
@@ -140,7 +158,10 @@ export default function Task({
             const valid =
               start && start.time >= (s.role === "plan" || gate ? planning?.time || 0 : round?.time || 0);
             const end = latest("pass", s.id),
-              done = d.phase === "completed" || (valid && (gate || (end && end.time >= start.time)));
+              done =
+                d.phase === "completed" ||
+                (t.Steps && s.role === "develop" && Number(s.id.slice(1)) <= d.job.Progress.Done) ||
+                (valid && (gate || (end && end.time >= start.time)));
             const active = gate ? pending : !done && valid && latest("stage") === start;
             const Icon = done
               ? Check
@@ -193,8 +214,43 @@ export default function Task({
               <div className="request">{t.Request}</div>
               <div className="markdown">
                 <Markdown skipHtml components={{ img: () => null }}>
-                  {t.Design || "正在等待设计产物，可切换至执行日志查看进度。"}
+                  {t.Design ||
+                    (asking ? "等待你补充需求。" : "正在等待设计产物，可切换至执行日志查看进度。")}
                 </Markdown>
+                {t.Steps && (
+                  <>
+                    <h3>
+                      开发任务 · {d.job.Progress.Done}/{t.Steps.length}
+                    </h3>
+                    {t.Steps.map((s, i) => (
+                      <p key={i}>
+                        <b>
+                          {i < d.job.Progress.Done ? "✓ " : ""}T{i + 1}
+                        </b>{" "}
+                        {s.Title}
+                        <small> · {s.Criteria.map((n) => "AC-" + n).join(" / ")}</small>
+                      </p>
+                    ))}
+                    <h3>需求验收</h3>
+                    {t.Criteria?.map((c, i) => {
+                      const finding = d.job.Progress.Findings?.[i];
+                      const status: Record<string, string> = {
+                        pass: "通过",
+                        fail: "未通过",
+                        unverified: "无法验证",
+                      };
+                      return (
+                        <p key={i}>
+                          <b>
+                            AC-{i + 1} · {finding ? status[finding.Status] : "待验证"}
+                          </b>{" "}
+                          {c}
+                          {finding && <small style={{ display: "block" }}>{finding.Evidence}</small>}
+                        </p>
+                      );
+                    })}
+                  </>
+                )}
               </div>
             </>
           ) : (

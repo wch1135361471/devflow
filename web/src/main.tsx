@@ -291,8 +291,10 @@ function App() {
           >
             <I />
             {name}
-            {i === 1 && tasks.some((t) => t.Phase === "awaiting_approval") && (
-              <small>{tasks.filter((t) => t.Phase === "awaiting_approval").length}</small>
+            {i === 1 && tasks.some((t) => ["awaiting_answer", "awaiting_approval"].includes(t.Phase)) && (
+              <small>
+                {tasks.filter((t) => ["awaiting_answer", "awaiting_approval"].includes(t.Phase)).length}
+              </small>
             )}
           </button>
         ))}
@@ -410,45 +412,48 @@ function App() {
                   ))}
                 </div>
               )}
-              {["awaiting_approval", "interrupted", "running", "completed"].map((key, i) => {
-                const ts = visible.filter((t) => group(t.Phase) === key);
-                if (!ts.length) return null;
-                return (
-                  <section key={key} className="queue">
-                    <div className="between">
-                      <h2>
-                        {["待你审批", "需要处理", "正在进行", "最近完成"][i]} <span>{ts.length}</span>
-                      </h2>
-                      <button
-                        onClick={() => {
-                          navigate(1);
-                          only(key);
-                        }}
-                      >
-                        查看全部 <ArrowRight />
-                      </button>
-                    </div>
-                    <div className="table">
-                      {ts.slice(0, 5).map((t) => (
-                        <button className="workitem" key={t.ID} onClick={() => open(t.Project, t.ID)}>
-                          <em className={key}>{phase[t.Phase]}</em>
-                          <div className="grow">
-                            <b>{t.Title}</b>
-                            <small>
-                              {kinds[t.Name] || t.Name || "项目流程"} · {t.ID}
-                            </small>
-                          </div>
-                          <time>{date(t.Updated)}</time>
-                          <strong>
-                            {["审阅设计", "查看原因", "查看进度", "查看结果"][i]}
-                            <ChevronRight />
-                          </strong>
+              {["awaiting_answer", "awaiting_approval", "interrupted", "running", "completed"].map(
+                (key, i) => {
+                  const ts = visible.filter((t) => group(t.Phase) === key);
+                  if (!ts.length) return null;
+                  return (
+                    <section key={key} className="queue">
+                      <div className="between">
+                        <h2>
+                          {["待你澄清", "待你审批", "需要处理", "正在进行", "最近完成"][i]}{" "}
+                          <span>{ts.length}</span>
+                        </h2>
+                        <button
+                          onClick={() => {
+                            navigate(1);
+                            only(key);
+                          }}
+                        >
+                          查看全部 <ArrowRight />
                         </button>
-                      ))}
-                    </div>
-                  </section>
-                );
-              })}
+                      </div>
+                      <div className="table">
+                        {ts.slice(0, 5).map((t) => (
+                          <button className="workitem" key={t.ID} onClick={() => open(t.Project, t.ID)}>
+                            <em className={key}>{phase[t.Phase]}</em>
+                            <div className="grow">
+                              <b>{t.Title}</b>
+                              <small>
+                                {kinds[t.Name] || t.Name || "项目流程"} · {t.ID}
+                              </small>
+                            </div>
+                            <time>{date(t.Updated)}</time>
+                            <strong>
+                              {["回答问题", "审阅设计", "查看原因", "查看进度", "查看结果"][i]}
+                              <ChevronRight />
+                            </strong>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  );
+                },
+              )}
               {!visible.length && (
                 <div className="welcome">
                   <div>
@@ -488,7 +493,7 @@ function App() {
                 <select value={filter} onChange={(e) => only(e.target.value)}>
                   <option value="">全部状态</option>
                   <option value="running">执行中</option>
-                  {["awaiting_approval", "completed", "interrupted"].map((f) => (
+                  {["awaiting_answer", "awaiting_approval", "completed", "interrupted"].map((f) => (
                     <option key={f} value={f}>
                       {phase[f]}
                     </option>

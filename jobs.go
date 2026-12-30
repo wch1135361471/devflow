@@ -18,9 +18,10 @@ import (
 const usage = "devflow ui [--no-open] | validate FILE | init [CONFIG] | " +
 	"start [--workflow FILE | --mode MODE] REQUEST | list | " +
 	"status/review/logs/resume ID | " +
-	"reject ID FEEDBACK | approve ID VERSION"
+	"answer ID RESPONSE | reject ID FEEDBACK | approve ID VERSION"
 
 type job struct {
+	Progress  Progress
 	Task      Task
 	Phase     string
 	Revision  int
@@ -149,7 +150,7 @@ func start(root, request, file, mode string) error {
 	if err != nil {
 		return err
 	}
-	t := Task{Config: c, Request: request}
+	t := Task{Config: c, Request: request, Adaptive: c.Automatic && (mode == "" || mode == "auto")}
 	if c.Publish {
 		t.Remote, err = remote(".")
 	} else {
@@ -198,6 +199,17 @@ func show(dir, action string) error {
 	fmt.Printf("%s %s v%d %s\n", id, phase, j.Revision, strings.Split(j.Task.Request, "\n")[0])
 	if j.Error != "" {
 		fmt.Println(j.Error)
+	}
+	if phase == "awaiting_answer" {
+		fmt.Println(j.Task.Question)
+		fmt.Println("devflow answer", id, "RESPONSE")
+		return nil
+	}
+	if len(j.Task.Steps) > 0 {
+		fmt.Printf("Steps %d/%d\n", j.Progress.Done, len(j.Task.Steps))
+		for _, v := range j.Progress.Findings {
+			fmt.Printf("AC-%d %s %s\n", v.ID, v.Status, v.Evidence)
+		}
 	}
 	if j.Phase == "completed" && j.Task.Report {
 		if action == "review" {
@@ -280,17 +292,26 @@ func transition(dir string, a []string, version string) error {
 			return err
 		}
 		j.Phase = "developing"
-	case a[0] == "reject" && len(a) == 3 && strings.TrimSpace(a[2]) != "":
-		if j.Phase != "awaiting_approval" {
-			return errors.New("not awaiting approval")
+	case (a[0] == "reject" || a[0] == "answer") && len(a) == 3 && strings.TrimSpace(a[2]) != "":
+		switch {
+		case a[0] == "answer" && j.Phase == "awaiting_answer":
+			j.Task.Request += "\nQuestion: " + j.Task.Question + "\nAnswer: " + a[2]
+		case a[0] == "reject" && j.Phase == "awaiting_approval":
+			j.Task.Request += "\nRevision feedback: " + a[2]
+		default:
+			return errors.New("unexpected response for this phase")
 		}
-
-		j.Task.Request += "\nRevision feedback: " + a[2]
+		j.Task.Question = ""
+		j.Task.Steps = nil
+		j.Task.Criteria = nil
 		j.Task.Design = ""
 		j.Revision++
 		j.Digest = ""
 		j.Phase = "planning"
 	case a[0] == "resume" && len(a) == 2:
+		if len(j.Task.Steps) > 0 && j.Progress.Round >= 3 {
+			return errors.New("repair budget exhausted")
+		}
 		if j.Phase != "planning" && j.Phase != "developing" && j.Phase != "publishing" {
 			return errors.New("no interrupted work")
 		}
@@ -375,6 +396,9 @@ func (j *job) execute(dir string) error {
 		}
 		j.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 		j.Phase = "awaiting_approval"
+		if j.Task.Question != "" {
+			j.Phase = "awaiting_answer"
+		}
 		if j.Task.Report {
 			j.Phase = "completed"
 		}
@@ -400,7 +424,7 @@ func (j *job) execute(dir string) error {
 		if head != j.Task.Base {
 			return errors.New("changed HEAD; inspect worktree")
 		}
-		sha, err := j.Task.build(tree)
+		sha, err := j.build(tree)
 		if err != nil {
 			return err
 		}

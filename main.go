@@ -12,6 +12,10 @@ import (
 )
 
 type Task struct {
+	Adaptive bool     `json:",omitempty"`
+	Question string   `json:",omitempty"`
+	Steps    []Step   `json:",omitempty"`
+	Criteria []string `json:",omitempty"`
 	Config
 	Request, Design, Base, Remote, Branch string
 }
@@ -131,8 +135,11 @@ func prepare(dir string, t *Task) error {
 		prompt = "Read-only report in the request language. Inspect the HEAD snapshot and AGENTS.md. " +
 			"Do not modify anything or propose a design for approval. Request:\n" + t.Request
 	} else if t.Automatic {
-		prompt += "\nPaths above are suggestions. End with a single final line DEVFLOW_PATHS=[\"path/to/file\"] " +
-			"listing exact relative source and test files, including new ones. No dotfiles or commands."
+		prompt = "Read the repository and AGENTS.md. Do not modify files. Request:\n" + t.Request +
+			"\nSuggested paths: " + strings.Join(t.Paths, ", ") + planningRules + strings.Join(supplements(), ", ")
+		if !t.Adaptive {
+			prompt += "\nUser-selected kind: " + t.Name
+		}
 	}
 	if t.Design, err = t.design(tree, prompt); err != nil {
 		return err
@@ -141,7 +148,7 @@ func prepare(dir string, t *Task) error {
 		return err
 	}
 	if t.Automatic && !t.Report {
-		if err = t.resolveScope(); err != nil {
+		if err = t.applyProposal(); err != nil {
 			return err
 		}
 	}
@@ -204,7 +211,7 @@ func approve(dir, digest string) error {
 	if err = clean(tree, t.Base); err != nil {
 		return err
 	}
-	sha, err := t.build(tree)
+	sha, err := (&job{Task: t}).build(tree)
 	if err != nil {
 		return err
 	}

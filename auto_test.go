@@ -52,12 +52,12 @@ func TestFallbackAndOptionalSkills(t *testing.T) {
 
 func TestAutoScope(t *testing.T) {
 	task := Task{Config: Config{Paths: []string{"src"}}, Design: "no manifest"}
-	if task.resolveScope() == nil {
+	if task.resolveScope(nil) == nil {
 		t.Fatal("missing manifest must not grant access to the whole source directory")
 	}
 	for _, path := range []string{"../escape", "/etc", "a/../file", ".git/config", "src/.env", "."} {
 		task := Task{Design: "Plan\nDEVFLOW_PATHS=[\"" + path + "\"]"}
-		if err := task.resolveScope(); err == nil {
+		if err := task.resolveScope([]string{path}); err == nil {
 			t.Fatal(path)
 		}
 	}

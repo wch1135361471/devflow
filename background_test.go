@@ -55,9 +55,19 @@ if [ "$1" = login ]; then exit 0; fi
 req=$(cat)
 case "$req" in
  *"Read-only report"*) echo "analysis complete" ;;
- *"First line exactly PASS"*) printf "PASS\nverified" ;;
- *"Approved design:"*) echo "print(1)" > app.py; echo done ;;
- *) printf 'test plan\nDEVFLOW_PATHS=["app.py"]\n' ;;
+ *"Return only JSON in this shape"*)
+   status=pass
+   if [ ! -e "$HOME/reviewed" ]; then touch "$HOME/reviewed"; status=unverified; fi
+   echo '{"verdict":"PASS","results":[{"id":1,"status":"'"$status"'","evidence":"app.py:1"}]}' ;;
+ *"Only execute T1."*) echo one >> "$HOME/steps"; echo "print(1)" > app.py; echo done ;;
+ *"Only execute T2."*)
+   if [ ! -e "$HOME/once" ]; then touch "$HOME/once"; exit 1; fi
+   echo "print(2)" >> app.py; echo done ;;
+ *"Repair outstanding"*) echo "print(3)" >> app.py; echo done ;;
+ *"Answer: "*)
+   echo '{"design":"test plan","kind":"bugfix","paths":["app.py"],"criteria":["no crash"],
+   "steps":[{"title":"one","criteria":[1]},{"title":"two","criteria":[1]}]}' ;;
+ *) echo '{"question":"which input?"}' ;;
 esac`)
 	write("python3", "#!/bin/sh\ntest -s app.py")
 	call(true, binary, "init")
@@ -121,13 +131,26 @@ esac`)
 	}
 	result = strings.Fields(call(true, binary, "start", "--mode", "auto", "修复应用崩溃"))
 	id = result[len(result)-4]
+	wait("awaiting_answer")
+	call(false, binary, "approve", id, "invalid")
+	call(false, binary, "answer", id, " ")
+	call(true, binary, "answer", id, "empty input")
 	wait("awaiting_approval")
 	review := call(true, binary, "review", id)
 	if !strings.Contains(review, "bugfix") || strings.Contains(review, "DEVFLOW_PATHS") {
 		t.Fatal(review)
 	}
 	call(true, binary, "approve", id, version())
+	wait("interrupted")
+	call(true, binary, "resume", id)
 	wait("completed")
+	if strings.TrimSpace(call(true, "cat", filepath.Join(home, "steps"))) != "one" {
+		t.Fatal("replayed step")
+	}
+	if !strings.Contains(call(true, binary, "status", id), "AC-1 pass") ||
+		!strings.Contains(call(true, binary, "logs", id), "Implementation round 2") {
+		t.Fatal("missing acceptance repair")
+	}
 	branches := call(true, "git", "branch", "--list")
 	result = strings.Fields(call(true, binary, "start", "--mode", "auto", "调研接口设计"))
 	id = result[len(result)-4]

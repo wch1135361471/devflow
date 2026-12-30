@@ -192,7 +192,7 @@ func (t Task) design(tree, prompt string) (string, error) {
 		if err = clean(tree, t.Base); err != nil {
 			return "", err
 		}
-		if len(t.Stages) == 0 {
+		if len(t.Stages) == 0 || (t.Automatic && !t.Report) {
 			return out, nil
 		}
 		fmt.Fprintf(&plans, "## %s\n%s%s\n", s.ID, out, evidence)

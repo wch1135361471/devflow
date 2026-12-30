@@ -38,7 +38,15 @@ func (t Task) stageChanges(tree string) (string, error) {
 	if head != t.Base {
 		return "", errors.New("developer changed HEAD")
 	}
-	args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, t.Paths...)
+	paths := t.Paths
+	if len(t.Steps) > 0 {
+		if err := t.checkPaths(tree); err != nil {
+			return "", err
+		}
+		// Future steps may own files that do not exist yet.
+		paths = []string{"."}
+	}
+	args := append([]string{"--literal-pathspecs", "add", "-A", "--"}, paths...)
 	if _, err = git(tree, args...); err != nil {
 		return "", err
 	}
@@ -77,12 +85,23 @@ func (t Task) commit(tree, snapshot string) (string, error) {
 	return sha, nil
 }
 
-func (t Task) build(tree string) (string, error) {
-	feedback := ""
-	for round := 1; round <= 3; round++ {
+func (j *job) build(tree string) (string, error) {
+	t := j.Task
+	p := &j.Progress
+	if len(t.Steps) == 0 {
+		*p = Progress{}
+	}
+	if p.Snapshot != "" {
+		current, err := git(tree, "write-tree")
+		if err != nil || current != p.Snapshot {
+			return "", errors.New("子任务暂存快照已改变，请检查工作区")
+		}
+	}
+	for p.Round < 3 {
+		round := p.Round + 1
 		event(tree, "round", fmt.Sprint(round))
 		fmt.Println("Implementation round", round)
-		snapshot, reason, err := t.attempt(tree, feedback)
+		snapshot, reason, err := j.attempt(tree, p.Feedback)
 		if err != nil {
 			return "", err
 		}
@@ -90,18 +109,44 @@ func (t Task) build(tree string) (string, error) {
 			return t.commit(tree, snapshot)
 		}
 		fmt.Println("Rework:", reason)
-		feedback = reason
+		p.Feedback = reason
+		p.Round++
+		if err := j.checkpoint(tree); err != nil {
+			return "", err
+		}
 	}
-	return "", fmt.Errorf("repair budget exhausted: %s", feedback)
+	return "", fmt.Errorf("repair budget exhausted: %s", p.Feedback)
 }
 
-func (t Task) attempt(tree, feedback string) (string, string, error) {
+func (j *job) attempt(tree, feedback string) (string, string, error) {
+	t := j.Task
+	p := &j.Progress
+	structured := len(t.Steps) > 0
+	index := 0
+	p.Findings = nil
 	spec := fmt.Sprintf("Allowed paths: %q\n%s\nApproved design:\n%s", t.Paths, t.Request, t.Design)
+	if structured {
+		for i, c := range t.Criteria {
+			spec += fmt.Sprintf("\nAC-%d %s", i+1, c)
+		}
+		for i, s := range t.Steps {
+			spec += fmt.Sprintf("\nT%d %s (AC %v)", i+1, s.Title, s.Criteria)
+		}
+	}
 	context := spec + "\nFeedback:\n" + feedback
 	snapshot := ""
 	for _, s := range t.pipeline() {
 		if s.Role == "plan" {
 			continue
+		}
+		if structured && s.Role == "develop" {
+			index++
+			if p.Round == 0 && index <= p.Done {
+				continue
+			}
+			if p.Round > 0 && index > 1 {
+				continue
+			}
 		}
 		if s.Role != "develop" && snapshot == "" {
 			var err error
@@ -121,7 +166,17 @@ func (t Task) attempt(tree, feedback string) (string, string, error) {
 				return "", err.Error(), nil
 			}
 		}
-		out, err := t.invoke(tree, s, t.instructions(s.Role)+context)
+		prompt := t.instructions(s.Role) + context
+		if structured && s.Role == "develop" {
+			prompt = t.instructions(s.Role) + spec + fmt.Sprintf("\nOnly execute T%d. Inspect previous changes.", index)
+			if p.Round > 0 {
+				prompt = t.instructions(s.Role) + context + "\nRepair outstanding issues across the approved steps."
+			}
+		}
+		if structured && s.Role == "review" {
+			prompt = "Read only. Inspect git diff --cached against " + t.Base + reviewRules + context
+		}
+		out, err := t.invoke(tree, s, prompt)
 		if err != nil {
 			if s.Role == "" {
 				return "", s.ID + ": " + err.Error(), nil
@@ -129,13 +184,31 @@ func (t Task) attempt(tree, feedback string) (string, string, error) {
 			return "", "", fmt.Errorf("%s: %w", s.ID, err)
 		}
 		if s.Role == "review" {
-			pass, err := verdict(out)
+			var pass bool
+			if structured {
+				p.Findings, pass, err = assess(out, len(t.Criteria))
+			} else {
+				pass, err = verdict(out)
+			}
 			if err != nil {
 				return "", "", err
 			}
 			fmt.Println(out)
 			if !pass {
 				return "", out, nil
+			}
+		}
+		if structured && s.Role == "develop" {
+			snap, err := t.stageChanges(tree)
+			if err != nil {
+				return "", "", err
+			}
+			p.Snapshot = snap
+			if p.Round == 0 {
+				p.Done = index
+			}
+			if err = j.checkpoint(tree); err != nil {
+				return "", "", err
 			}
 		}
 		if s.Role == "develop" && len(s.Accept) > 0 {
@@ -160,6 +233,9 @@ func (t Task) attempt(tree, feedback string) (string, string, error) {
 		}
 		if s.Role == "develop" {
 			snapshot = ""
+		}
+		if structured && s.Role == "develop" {
+			continue
 		}
 		context += "\n" + s.ID + ": " + out + evidence
 	}

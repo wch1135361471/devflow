@@ -261,12 +261,12 @@ func (u *dashboard) call(q request) (any, error) {
 			return "", nil
 		}
 		return git(filepath.Join(dir, "tree"), "diff", "--no-ext-diff", "--no-textconv", j.Task.Base, "--")
-	case "approve", "reject", "resume":
+	case "approve", "reject", "answer", "resume":
 		if q.Version == "" {
 			return nil, errors.New("missing task version")
 		}
 		a := []string{q.Action, q.ID}
-		if q.Action == "reject" {
+		if q.Action == "reject" || q.Action == "answer" {
 			a = append(a, q.Value)
 		}
 		if q.Action == "approve" {

@@ -40,9 +40,17 @@ export type Detail = {
     Accept: string[][];
   }[];
   job: {
+    Progress: {
+      Done: number;
+      Round: number;
+      Findings: { ID: number; Status: string; Evidence: string }[] | null;
+    };
     Candidate: string;
     Error: string;
     Task: {
+      Steps?: { Title: string; Criteria: number[] }[];
+      Criteria?: string[];
+      Question?: string;
       Automatic?: boolean;
       Report?: boolean;
       Name?: string;
@@ -83,6 +91,7 @@ export const phase: Record<string, string> = {
   planning: "规划中",
   developing: "开发中",
   publishing: "发布中",
+  awaiting_answer: "待澄清",
   awaiting_approval: "待审批",
   interrupted: "已中断",
   completed: "已完成",
@@ -114,6 +123,7 @@ export const kinds: Record<string, string> = {
 };
 export function progress(d: Detail) {
   const t = d.job.Task;
+  if (d.phase === "awaiting_answer") return "请补充一项需求细节，回答后会继续设计。";
   if (d.phase === "awaiting_approval") return "设计已就绪，请核对范围和验收条件。";
   if (d.phase === "interrupted") return "任务已中断，请查看错误和执行日志。";
   if (d.phase === "completed") return t.Report ? "报告已生成，未修改项目。" : "执行已完成。";
