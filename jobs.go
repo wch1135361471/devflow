@@ -13,14 +13,17 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const usage = "devflow ui [--no-open] | validate FILE | init [CONFIG] | " +
-	"start [--workflow FILE | --mode MODE] REQUEST | list | " +
+	"start [--workflow FILE | --mode MODE] REQUEST | list | memory | " +
 	"status/review/logs/resume ID | " +
 	"answer ID RESPONSE | reject ID FEEDBACK | approve ID VERSION"
 
 type job struct {
+	PR        FollowUp
+	Lesson    string
 	Progress  Progress
 	Task      Task
 	Phase     string
@@ -116,6 +119,9 @@ func dispatch(a []string) error {
 			return errors.New(usage)
 		}
 		return start(root, a[1], file, mode)
+	case "memory":
+		fmt.Println(memory(root))
+		return nil
 	case "list":
 		entries, err := os.ReadDir(root)
 		if err != nil {
@@ -150,7 +156,7 @@ func start(root, request, file, mode string) error {
 	if err != nil {
 		return err
 	}
-	t := Task{Config: c, Request: request, Adaptive: c.Automatic && (mode == "" || mode == "auto")}
+	t := Task{Config: c, Follow: c.Publish, Request: request, Adaptive: c.Automatic && (mode == "" || mode == "auto")}
 	if c.Publish {
 		t.Remote, err = remote(".")
 	} else {
@@ -197,6 +203,13 @@ func show(dir, action string) error {
 	phase := j.status(dir)
 	id := filepath.Base(dir)
 	fmt.Printf("%s %s v%d %s\n", id, phase, j.Revision, strings.Split(j.Task.Request, "\n")[0])
+	if j.PR.State != "" {
+		fmt.Println("GitHub:", j.PR.State, "repairs:", j.PR.Attempts)
+	}
+	if j.Phase == "following" {
+		data, _ := os.ReadFile(filepath.Join(dir, "pr-url"))
+		fmt.Println(string(data))
+	}
 	if j.Error != "" {
 		fmt.Println(j.Error)
 	}
@@ -241,6 +254,9 @@ func show(dir, action string) error {
 	effect := "Local commit only."
 	if j.Task.Publish {
 		effect = "Push branch and open a GitHub PR."
+		if j.Task.Follow {
+			effect += " Monitor CI and reviews, push up to three verified repairs. No merge."
+		}
 	}
 	fmt.Printf("%s\n%s devflow approve %s %s\n", data, effect, id, j.version())
 	return nil
@@ -309,10 +325,14 @@ func transition(dir string, a []string, version string) error {
 		j.Digest = ""
 		j.Phase = "planning"
 	case a[0] == "resume" && len(a) == 2:
+		if j.Phase == "completed" && j.Task.Follow {
+			j.Phase = "following"
+			j.PR.State = "重新检查 PR"
+		}
 		if len(j.Task.Steps) > 0 && j.Progress.Round >= 3 {
 			return errors.New("repair budget exhausted")
 		}
-		if j.Phase != "planning" && j.Phase != "developing" && j.Phase != "publishing" {
+		if j.Phase != "planning" && j.Phase != "developing" && j.Phase != "publishing" && j.Phase != "following" {
 			return errors.New("no interrupted work")
 		}
 	default:
@@ -403,7 +423,7 @@ func (j *job) execute(dir string) error {
 			j.Phase = "completed"
 		}
 		return nil
-	case "developing", "publishing":
+	case "developing", "publishing", "following":
 		if err := j.check(dir); err != nil {
 			return err
 		}
@@ -445,8 +465,19 @@ func (j *job) execute(dir string) error {
 	if err := j.check(dir); err != nil {
 		return err
 	}
-	if err := j.Task.publish(tree, j.Candidate); err != nil {
-		return err
+	if j.Phase == "publishing" {
+		if err := j.Task.publish(tree, j.Candidate); err != nil {
+			return err
+		}
+	}
+	if j.Task.Follow {
+		j.Phase = "following"
+		if err := j.save(dir); err != nil {
+			return err
+		}
+		if err := j.follow(dir, 10*time.Second); err != nil {
+			return err
+		}
 	}
 	j.Phase = "completed"
 	return nil
@@ -454,7 +485,7 @@ func (j *job) execute(dir string) error {
 
 func (j job) status(dir string) string {
 	phase := j.Phase
-	if phase == "planning" || phase == "developing" || phase == "publishing" {
+	if phase == "planning" || phase == "developing" || phase == "publishing" || phase == "following" {
 		if lock, e := acquire(dir); e == nil {
 			lock.Close()
 			phase = "interrupted"

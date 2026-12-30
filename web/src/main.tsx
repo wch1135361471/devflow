@@ -82,7 +82,8 @@ function App() {
     };
   }, [project, request, flow]);
   const title = (p: string) => projects[p]?.Path.split("/").pop() || "选择项目";
-  const group = (s: string) => (["planning", "developing", "publishing"].includes(s) ? "running" : s);
+  const group = (s: string) =>
+    ["planning", "developing", "publishing", "following"].includes(s) ? "running" : s;
   const visible = tasks.filter((t) =>
     page === 0
       ? t.Project === project

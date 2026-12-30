@@ -62,7 +62,12 @@ export default function Task({
         "批准 " +
           d.version +
           "？" +
-          (t.Publish ? "将推送到 " + t.Remote + " 并创建 PR。" : "仅在独立分支创建本地提交。"),
+          (t.Publish
+            ? "将推送到 " +
+              t.Remote +
+              " 并创建 PR。" +
+              (t.Follow ? "自动跟进 CI 和评审，最多推送三次修复，不合并。" : "")
+            : "仅在独立分支创建本地提交。"),
       )
     )
       return;
@@ -137,16 +142,31 @@ export default function Task({
             恢复任务
           </button>
         ))}
+      {d.pr?.startsWith("https://") && (
+        <p>
+          <a href={d.pr} target="_blank" rel="noreferrer">
+            查看 PR
+          </a>
+          {" · "}
+          {d.job.PR.State || "已创建"} · 已尝试修复 {d.job.PR.Attempts} 次
+          {d.phase === "completed" && t.Follow && (
+            <button disabled={busy} onClick={() => action("resume")}>
+              重新检查并跟进 PR
+            </button>
+          )}
+        </p>
+      )}
+      {d.phase === "completed" && d.job.Lesson && (
+        <details className="chosen">
+          <summary>项目经验</summary>
+          <p>{d.job.Lesson}</p>
+        </details>
+      )}
       {!report && d.phase === "completed" && (
         <div className="success">
           已交付 · {d.job.Candidate}
           <br />
           {d.tree}{" "}
-          {d.pr?.startsWith("https://") && (
-            <a href={d.pr} target="_blank" rel="noreferrer">
-              查看 PR
-            </a>
-          )}
         </div>
       )}
       <div className="detail">

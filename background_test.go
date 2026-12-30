@@ -73,11 +73,42 @@ esac`)
 	call(true, binary, "init")
 	write("config", `{"publish":true,"target":"main","paths":["app.py"],"plan":["cat"],
  "develop":["sh","-c","echo changed >> app.py; echo ok"],"check":["test","-s","app.py"],
- "review":["printf","PASS\\nevidence"]}`)
+ "review":["reviewer"]}`)
+	write("reviewer", `#!/bin/sh
+req=$(cat)
+case "$req" in
+ *"triage GitHub feedback"*)
+   echo "$req" >> "$HOME/feedback"
+   echo '{"action":"fix","reason":"app.py needs a guard"}' ;;
+ *) printf 'PASS\nevidence\nDEVFLOW_LESSON=Check empty input in app.py' ;;
+esac`)
 	write("gh", `#!/bin/sh
+if [ "$1" = api ]; then
+ echo '{"reviews":{"nodes":[]},"reviewThreads":{"nodes":[]},
+ "comments":{"nodes":[{"id":"A","body":"add guard","authorAssociation":"OWNER"}]}}'
+ exit
+fi
+case "$1 $2" in
+"repo view") echo owner/project; exit ;;
+"run view") echo 'job failure detail'; exit ;;
+"pr view")
+ if [ ! -f "$HOME/online" ]; then exit 1; fi
+ check='{"status":"COMPLETED","conclusion":"SUCCESS"}'
+ if [ ! -f "$HOME/failed" ]; then
+  touch "$HOME/failed"
+  check='{"status":"COMPLETED","conclusion":"FAILURE",
+ "detailsUrl":"https://github.com/owner/project/actions/runs/1/job/2"}'
+ fi
+ echo '{"state":"OPEN","mergeStateStatus":"CLEAN","baseRefName":"main",
+ "headRefOid":"'"$(git rev-parse origin/$(git branch --show-current))"'",
+ "headRefName":"'"$(git branch --show-current)"'",
+ "baseRefOid":"'"$(git rev-parse main)"'","statusCheckRollup":['"$check"']}'
+ exit ;;
+esac
 case "$2" in
 create) echo create >> "$HOME/count"; exit 1 ;;
-list) printf '[{"state":"OPEN","headRefOid":"%s","url":"https://example.invalid/1"}]' "$(git rev-parse HEAD)" ;;
+list) printf '[{"state":"OPEN","headRefOid":"%s",
+ "url":"https://github.com/owner/project/pull/1"}]' "$(git rev-parse HEAD)" ;;
 esac`)
 	raw, err := os.ReadFile(filepath.Join(root, "config"))
 	if err != nil {
@@ -176,12 +207,45 @@ esac`)
 	call(false, binary, "approve", id, v)
 	wait("interrupted")
 	call(true, binary, "resume", id)
-	wait("completed")
+	wait("interrupted")
+	if !strings.Contains(call(true, binary, "memory"), "Check empty input") {
+		t.Fatal("local lesson missing")
+	}
+	store, err := projectStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(store, id)
+	j, err := loadJob(dir)
+	if err != nil || j.Phase != "following" {
+		t.Fatal(j.Phase, err)
+	}
+	write("home/online", "")
+	if err = j.follow(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	if j.PR.Attempts != 1 || j.PR.State != "可合并" {
+		t.Fatal(j.PR)
+	}
+	feedback := call(true, "cat", filepath.Join(home, "feedback"))
+	if !strings.Contains(feedback, "job failure detail") || !strings.Contains(feedback, "add guard") {
+		t.Fatal(feedback)
+	}
+	if !strings.Contains(j.Task.Design, "Check empty input") {
+		t.Fatal("lesson not reused")
+	}
+	if call(true, "git", "--git-dir", remote, "show", j.Task.Branch+":app.py") != "passchanged\nchanged\n" {
+		t.Fatal("repair not pushed")
+	}
+	j.Phase = "completed"
+	if err = j.save(dir); err != nil {
+		t.Fatal(err)
+	}
 	count, err := os.ReadFile(filepath.Join(home, "count"))
 	if err != nil || string(count) != "create\n" {
 		t.Fatal(err, string(count))
 	}
-	if !strings.Contains(call(true, binary, "list"), "https://example.invalid/1") {
+	if !strings.Contains(call(true, binary, "list"), "https://github.com/owner/project/pull/1") {
 		t.Fatal("missing PR")
 	}
 }

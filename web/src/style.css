@@ -390,6 +390,7 @@ header .picker {
 .running,
 .planning,
 .developing,
+.following,
 .publishing {
   --tone: var(--accent);
 }

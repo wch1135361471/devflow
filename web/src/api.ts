@@ -45,6 +45,8 @@ export type Detail = {
       Round: number;
       Findings: { ID: number; Status: string; Evidence: string }[] | null;
     };
+    PR: { State: string; Attempts: number };
+    Lesson: string;
     Candidate: string;
     Error: string;
     Task: {
@@ -59,6 +61,7 @@ export type Detail = {
       Request: string;
       Design: string;
       Paths: string[];
+      Follow?: boolean;
       Publish: boolean;
       Remote: string;
       Target: string;
@@ -91,6 +94,7 @@ export const phase: Record<string, string> = {
   planning: "规划中",
   developing: "开发中",
   publishing: "发布中",
+  following: "跟进 PR",
   awaiting_answer: "待澄清",
   awaiting_approval: "待审批",
   interrupted: "已中断",
@@ -127,6 +131,7 @@ export function progress(d: Detail) {
   if (d.phase === "awaiting_approval") return "设计已就绪，请核对范围和验收条件。";
   if (d.phase === "interrupted") return "任务已中断，请查看错误和执行日志。";
   if (d.phase === "completed") return t.Report ? "报告已生成，未修改项目。" : "执行已完成。";
+  if (d.phase === "following") return d.job.PR.State || "正在查询 GitHub 状态…";
   if (d.phase === "publishing") return "正在提交交付结果…";
   if (d.phase === "planning")
     return t.Report ? "正在阅读代码，整理报告…" : "正在阅读源码，整理设计与验收条件…";

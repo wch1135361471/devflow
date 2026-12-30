@@ -176,6 +176,9 @@ func (j *job) attempt(tree, feedback string) (string, string, error) {
 		if structured && s.Role == "review" {
 			prompt = "Read only. Inspect git diff --cached against " + t.Base + reviewRules + context
 		}
+		if s.Role == "review" {
+			prompt += rememberRule
+		}
 		out, err := t.invoke(tree, s, prompt)
 		if err != nil {
 			if s.Role == "" {
@@ -196,6 +199,9 @@ func (j *job) attempt(tree, feedback string) (string, string, error) {
 			fmt.Println(out)
 			if !pass {
 				return "", out, nil
+			}
+			if note := lesson(out); note != "" {
+				j.Lesson = note
 			}
 		}
 		if structured && s.Role == "develop" {
