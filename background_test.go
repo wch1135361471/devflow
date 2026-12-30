@@ -116,6 +116,9 @@ esac`)
 	}
 	write("local", strings.Replace(string(raw), "true", "false", 1))
 	call(true, binary, "init", "local")
+	if got := call(true, binary, "memory"); got != "暂无项目经验\n" {
+		t.Fatalf("empty project memory = %q", got)
+	}
 	call(true, "git", "remote", "remove", "origin")
 	result := strings.Fields(call(true, binary, "start", "add feature"))
 	id := result[len(result)-4]
@@ -208,12 +211,16 @@ esac`)
 	wait("interrupted")
 	call(true, binary, "resume", id)
 	wait("interrupted")
-	if !strings.Contains(call(true, binary, "memory"), "Check empty input") {
-		t.Fatal("local lesson missing")
-	}
 	store, err := projectStore(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	notes := memory(store)
+	if !strings.Contains(notes, "Check empty input") {
+		t.Fatal("local lesson missing")
+	}
+	if got := call(true, binary, "memory"); got != notes+"\n" {
+		t.Fatalf("memory = %q, want %q", got, notes+"\n")
 	}
 	dir := filepath.Join(store, id)
 	j, err := loadJob(dir)
